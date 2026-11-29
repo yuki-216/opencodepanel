@@ -76,6 +76,10 @@
 
 ### 刷新快照
 
+已配置 GitHub Actions 每天自动刷新（`.github/workflows/refresh-models.yml`，UTC 2:30）：抓取 → 快照有变化才提交 → push 自动触发 Pages 重新部署，线上数据延迟最多 24 小时。GITHUB_TOKEN 的提交不会触发其他 Action（防循环），但 Pages 的分支部署正常工作。Actions 页面也有手动触发按钮（workflow_dispatch）。
+
+本地手动刷新：
+
 ```bash
 node refresh-models.mjs            # 抓线上并写回 models.html
 node refresh-models.mjs --out d.json   # 只导出 JSON
@@ -88,6 +92,8 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
   --radar-file radar.json --latest-file latest.json
 ```
 
+> GitHub 会在仓库 60 天无活动后停用 schedule；机器人提交本身算活动，正常不会触发停用。
+
 ### 性价比口径
 
 ```
@@ -98,11 +104,14 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 用对数是因为额度跨度接近三个数量级（490 → 226,500 次/月），直接相乘会让低价模型碾压一切。公式写在 `models.html` 的脚本里，改一处即可。
 
+**为什么调用次数不用「月额度 ÷ token 单价」现算**：月额度是美元、单价是 $/1M tokens，相除得到的是 token 数不是次数；中间缺「每次请求平均多少 token」，这个量 opencode 没通过 API 暴露（页面原话 based on typical Go usage patterns）。穷举所有典型请求假设（输入 2–40k × 缓存命中率 5 档 × 输出 0.5–20k），最优假设中位误差 11%、90 分位 30%、最大 375%；且单价完全相同的 GPT-6 Luna 与 Claude Haiku 5.5（$0.1/$0.5/$0.01）实测每美元次数差 10%——典型用量按模型各定，不是价格的函数。所以实测值来自快照，推算只用于新模型。
+
 ### 数据标注
 
 - **同系列** — Go 上的模型与榜单记录版本不同（如 K2.7 Code 对 K2.8 Coding），分数仅供参考。
 - **未发布** — ModelDial 的 `hiddenModelIds` 里、榜单页不展示的配置，分数不参与最高分统计，排序时始终沉底。
 - **额度冲突** — 页面与 API 的月额度不一致（当前仅 `kimi-k3.1-pro`）。页面值与该表自身的 5 小时次数自洽，故采用页面值。
+- **估算** — 快照里还没有实测调用次数的新模型：按「36k 输入走缓存 + 1k 输出」从实时单价推算次数，标虚线标签、排序沉到实测之后；**不参与性价比与 KPI**，下次快照跑完自动替换为实测值。
 
 ### 许可
 
@@ -124,7 +133,8 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 - `index.html` — 配额总览（HTML/CSS/JS 内联，单文件）。
 - `models.html` — 模型账本（HTML/CSS/JS + 内嵌快照数据，单文件）。
-- `refresh-models.mjs` — 重建 `models.html` 内嵌快照的 Node 脚本。
+- `refresh-models.mjs` — 重建 `models.html` 内嵌快照的 Node 脚本（Actions 与本地共用）。
+- `.github/workflows/refresh-models.yml` — 每天自动刷新快照的工作流。
 - `README.md` — 本文件。
 
 ## 说明

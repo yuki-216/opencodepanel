@@ -1,0 +1,43 @@
+name: refresh models snapshot
+
+# 每天抓一次 ModelDial 五轴评分与 OpenCode Go 调用次数，写回 models.html。
+# 有变化才提交；push 会自动触发 GitHub Pages 重新部署。
+# GITHUB_TOKEN 的推送不会触发其他 Action（防循环），但 Pages 的分支部署不受影响。
+
+on:
+  schedule:
+    - cron: '30 2 * * *' # UTC 2:30 = 北京时间 10:30
+  workflow_dispatch: # Actions 页面手动触发
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-models
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 抓取并注入快照
+        run: node refresh-models.mjs
+
+      - name: 有变化才提交
+        run: |
+          if git diff --quiet models.html; then
+            echo "快照无变化，跳过提交"
+          else
+            git config user.name "ocg-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add models.html
+            git commit -m "刷新模型账本快照 $(date -u +%F)"
+            git push
+          fi

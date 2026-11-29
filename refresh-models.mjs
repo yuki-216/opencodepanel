@@ -185,6 +185,7 @@ function assemble(row, apiModel, apiOnly = false) {
     maxOutput: apiModel?.limit?.output ?? null,
     priceIn: cost?.input?.price ?? null,
     priceOut: cost?.output?.price ?? null,
+    priceCacheRead: cost?.input?.cache?.read ?? null,
     openWeights: apiModel?.open_weights ?? null,
     releaseDate: apiModel?.release_date ?? null,
     description: apiModel?.description ?? null,

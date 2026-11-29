@@ -764,7 +764,7 @@
           if (a === b || b.dominated) return;
           var bReq = b.free ? Infinity : b.monthlyRequests;
           if (bReq == null) return;
-          // 两个维度都不低于对方，且至少一项严格更优，才算全面压制；
+          // 初筛：综合分与月可调用都不低于对方，且至少一项严格更优；
           // 免费档调用次数按 ∞ 计；被压者无评分时视作评分维度落败。
           var scoreOk = b.overall == null || a.overall >= b.overall;
           var reqOk = aReq >= bReq;
@@ -774,6 +774,36 @@
             b.dominatedBy = a.name;
           }
         });
+      });
+    });
+
+    // 复筛：初筛幸存者中，五轴分项 + 性价比共六维全面不高于任一幸存者时隐藏
+    // （不限同系列）。缺分一方视作该维落败；压制者自身必须六维齐全。
+    function sixDimDominates(a, b) {
+      if (a.value == null) return false;
+      var strict = false;
+      var axes = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'];
+      for (var i = 0; i < axes.length; i++) {
+        var av = a[axes[i]], bv = b[axes[i]];
+        if (av == null) return false;
+        if (bv == null) { strict = true; continue; }
+        if (av < bv) return false;
+        if (av > bv) strict = true;
+      }
+      if (b.value == null) strict = true;
+      else if (a.value < b.value) return false;
+      else if (a.value > b.value) strict = true;
+      return strict;
+    }
+    var survivors = out.filter(function (r) { return !r.dominated; });
+    survivors.forEach(function (a) {
+      if (a.dominated || a.value == null) return;
+      survivors.forEach(function (b) {
+        if (a === b || b.dominated) return;
+        if (sixDimDominates(a, b)) {
+          b.dominated = true;
+          b.dominatedBy = a.name;
+        }
       });
     });
 
@@ -917,7 +947,7 @@
     if (r.unpublished) flags.push('ModelDial 尚未在榜单页发布该配置，分数仅供参考');
     if (r.note) flags.push(r.note);
     if (r.dominated) {
-      flags.push('被同系列的 ' + r.dominatedBy + ' 全面压制（月可调用更少，且无评分或评分更低），默认已隐藏');
+      flags.push('被 ' + r.dominatedBy + ' 全面压制，默认隐藏');
     }
     if (r.conflict) {
       flags.push('月度额度接口返回 ' + fmtUsd(r.monthlyUsdApi) + '，与页面 ' + fmtUsd(r.monthlyUsd) + ' 不一致，此处采用页面值');
@@ -1033,9 +1063,7 @@
     var hidden = state.rows.filter(function (r) { return r.dominated; });
     if (state.hideDominated && hidden.length) {
       note.hidden = false;
-      note.innerHTML = '已默认隐藏 ' + hidden.length + ' 个被同系列全面压制的模型：' +
-        hidden.map(function (r) { return '<b>' + esc(r.name) + '</b>'; }).join('、') +
-        ' —— 同系列里有评分与月可调用均更高的选择，切换「全部显示」可查看。';
+      note.innerHTML = '已隐藏 ' + hidden.length + ' 个全面落败模型（切换「全部显示」可查看）';
     } else {
       note.hidden = true;
     }

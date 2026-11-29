@@ -214,6 +214,40 @@ function buildGoModels(apiModels, pageRows) {
   return out;
 }
 
+/**
+ * 提取 Console 前端内置的「典型 Go 用量」算法常量：
+ *   go-*.js            → Er（默认档案）与 Dr（按模型覆盖），单位为每次请求的 token 数
+ *   landing-go-hero.js → 各档位的窗口比例（fiveHoursFromFirstUse / paidPeriod）
+ * 这些常量随 Console 构建变化，每次运行重新提取，估算口径自动跟进官方更新。
+ */
+async function extractUsageModel(goHtml) {
+  const chunks = [...new Set(goHtml.match(/\/console\/_build\/assets\/[a-zA-Z0-9._-]+\.js/g) ?? [])];
+  const targets = chunks.filter((u) => /\/(go|landing-go-hero)-[A-Za-z0-9_-]+\.js$/.test(u));
+
+  const out = { default: null, overrides: {}, fiveHourShare: null, source: null };
+  for (const path of targets) {
+    let js;
+    try {
+      js = await get('https://opencode.ai' + path, `console chunk ${path}`, { json: false });
+    } catch {
+      continue;
+    }
+    const pair = js.match(/Er=(\{[^}]*\}),Dr=(\{.*?\}),Or=/s);
+    if (pair) {
+      const parse = (t) => JSON.parse(t.replace(/([{,])([A-Za-z0-9_$-]+):/g, '$1"$2":'));
+      out.default = parse(pair[1]);
+      out.overrides = parse(pair[2]);
+      out.source = path;
+    }
+    const limit = js.match(/product:\`go\`[\s\S]{0,400}?fiveHoursFromFirstUseMicroCents:(\d+)n[\s\S]{0,200}?paidPeriodMicroCents:(\d+)n/);
+    if (limit) {
+      out.fiveHourShare = Number(limit[1]) / Number(limit[2]);
+      if (!out.source) out.source = path;
+    }
+  }
+  return out;
+}
+
 function buildFiveAxis(raw, names) {
   const hidden = new Set(raw.hiddenModelIds ?? []);
   const byModel = {};
@@ -315,6 +349,19 @@ async function main() {
   const five = buildFiveAxis(overview, overview.displayNames ?? {});
   const three = buildThreeAxis(latest);
 
+  say('Console 用量算法常量 … ');
+  let usageModel = null;
+  try {
+    usageModel = await extractUsageModel(goHtml);
+  } catch (e) {
+    usageModel = null;
+  }
+  console.log(
+    usageModel && usageModel.default && usageModel.fiveHourShare
+      ? `默认档案 ${JSON.stringify(usageModel.default)} · 覆盖 ${Object.keys(usageModel.overrides)} 个模型 · 窗口比例 ${usageModel.fiveHourShare}`
+      : '未提取到（页面将退回快照实测值）',
+  );
+
   const hidden = new Set(five.hiddenModelIds);
   for (const m of goModels) {
     m.unpublished = Boolean(m.modelId && hidden.has(m.modelId));
@@ -338,6 +385,7 @@ async function main() {
       },
     },
     goModels,
+    usageModel,
     fiveAxis: five,
     threeAxis: three,
     coverage: {

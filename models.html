@@ -759,14 +759,17 @@
       if (g.length < 2) return;
       g.forEach(function (a) {
         var aReq = a.free ? Infinity : a.monthlyRequests;
-        if (a.overall == null || aReq == null || !isFinite(aReq)) return;
+        if (a.overall == null || aReq == null) return;
         g.forEach(function (b) {
           if (a === b || b.dominated) return;
           var bReq = b.free ? Infinity : b.monthlyRequests;
           if (bReq == null) return;
-          // 评分维度：被压者无评分时视作该维度落败；有评分则需严格更高
-          var scoreBetter = b.overall == null || a.overall > b.overall;
-          if (scoreBetter && aReq > bReq) {
+          // 两个维度都不低于对方，且至少一项严格更优，才算全面压制；
+          // 免费档调用次数按 ∞ 计；被压者无评分时视作评分维度落败。
+          var scoreOk = b.overall == null || a.overall >= b.overall;
+          var reqOk = aReq >= bReq;
+          var strict = (b.overall == null || a.overall > b.overall) || aReq > bReq;
+          if (scoreOk && reqOk && strict) {
             b.dominated = true;
             b.dominatedBy = a.name;
           }
@@ -869,8 +872,8 @@
 
     groups.push('<div class="detail-group"><h4>额度</h4>' +
       kv('月额度', dash(r.monthlyUsd == null ? null : fmtUsd(r.monthlyUsd))) +
-      kv('月可调用', dash(r.monthlyRequests == null ? null : fmt(Math.round(r.monthlyRequests)) + ' 次')) +
-      kv('5 小时上限', dash(r.est5h == null ? null : fmt(r.est5h) + ' 次')) +
+      kv('月可调用', r.free ? '∞' : dash(r.monthlyRequests == null ? null : fmt(Math.round(r.monthlyRequests)) + ' 次')) +
+      kv('5 小时上限', r.free ? '∞' : dash(r.est5h == null ? null : fmt(r.est5h) + ' 次')) +
       kv('每次请求成本', dash(perRequest(r.perRequest))) +
       '</div>');
 
@@ -959,8 +962,8 @@
         meta +
       '</td>' +
       '<td class="hide-sm">' + (r.monthlyUsd == null ? dash(null) : fmtUsd(r.monthlyUsd)) + '</td>' +
-      '<td>' + (r.monthlyRequests == null ? dash(null) : '<span class="num-strong">' + fmt(Math.round(r.monthlyRequests)) + '</span>') + '</td>' +
-      '<td class="hide-md">' + (r.est5h == null ? dash(null) : fmt(r.est5h)) + '</td>' +
+      '<td>' + (r.free ? '<span class="num-strong">∞</span>' : (r.monthlyRequests == null ? dash(null) : '<span class="num-strong">' + fmt(Math.round(r.monthlyRequests)) + '</span>')) + '</td>' +
+      '<td class="hide-md">' + (r.free ? '∞' : (r.est5h == null ? dash(null) : fmt(r.est5h))) + '</td>' +
       '<td class="hide-md">' + dash(perRequest(r.perRequest)) + '</td>' +
       '<td>' + (r.overall == null ? dash(null) : '<span class="num-strong">' + r.overall.toFixed(1) + '</span>') + '</td>' +
       '<td class="hide-sm">' + (r.backend == null ? dash(null) : r.backend.toFixed(0)) + '</td>' +

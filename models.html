@@ -492,12 +492,21 @@
           <button type="button" data-filter="paid" aria-pressed="false">付费额度</button>
         </div>
       </div>
+      <div class="tool-field">
+        <span class="tool-label" id="family-label">同系列</span>
+        <div class="seg" role="group" aria-labelledby="family-label">
+          <button type="button" data-family="hide" aria-pressed="true">隐藏落败</button>
+          <button type="button" data-family="all" aria-pressed="false">全部显示</button>
+        </div>
+      </div>
       <div class="spacer"></div>
       <button type="button" class="btn btn-ghost" id="refresh">
         <svg class="icon icon--sm" aria-hidden="true"><use href="#i-refresh"/></svg>
         <span>重新拉取</span>
       </button>
     </div>
+
+    <div class="dom-note" id="domNote" hidden></div>
 
     <div class="frame">
       <div class="table-scroll">
@@ -614,6 +623,7 @@
   var state = {
     rows: [],
     filter: 'all',
+    hideDominated: true,
     query: '',
     sortKey: 'value',
     sortDir: -1,
@@ -727,6 +737,43 @@
     out.forEach(function (r) { if (r.value != null && r.value > max) max = r.value; });
     out.forEach(function (r) { r.valuePct = max > 0 && r.value != null ? (r.value / max) * 100 : null; });
 
+    // 同系列全面落败：系列内存在评分与月可调用均严格更高的模型时，标记被压制者。
+    // 系列划分 = 去掉版本号与档位后缀（flash/pro/max/plus/preview/code/contributor/free）
+    // 后的前缀相同，如 kimi-k3 与 kimi-k3.1-pro 同属 kimi 系列。
+    var QUAL = { free: 1, flash: 1, pro: 1, max: 1, plus: 1, preview: 1, code: 1, contributor: 1 };
+    function familyKey(slug) {
+      var toks = slug.split('-').filter(function (t) { return !/\d/.test(t) && !QUAL[t]; });
+      if (!toks.length) {
+        var head = (slug.split('-')[0] || '').replace(/[^a-zA-Z]/g, '');
+        return head || slug;
+      }
+      return toks.join('-');
+    }
+    var groups = {};
+    out.forEach(function (r) {
+      var k = familyKey(r.slug);
+      (groups[k] = groups[k] || []).push(r);
+    });
+    Object.keys(groups).forEach(function (k) {
+      var g = groups[k];
+      if (g.length < 2) return;
+      g.forEach(function (a) {
+        var aReq = a.free ? Infinity : a.monthlyRequests;
+        if (a.overall == null || aReq == null || !isFinite(aReq)) return;
+        g.forEach(function (b) {
+          if (a === b || b.dominated) return;
+          var bReq = b.free ? Infinity : b.monthlyRequests;
+          if (bReq == null) return;
+          // 评分维度：被压者无评分时视作该维度落败；有评分则需严格更高
+          var scoreBetter = b.overall == null || a.overall > b.overall;
+          if (scoreBetter && aReq > bReq) {
+            b.dominated = true;
+            b.dominatedBy = a.name;
+          }
+        });
+      });
+    });
+
     return out;
   }
 
@@ -735,6 +782,7 @@
   function visibleRows() {
     var q = state.query.trim().toLowerCase();
     var rows = state.rows.filter(function (r) {
+      if (state.hideDominated && r.dominated) return false;
       if (state.filter === 'scored' && (r.overall == null || r.unpublished)) return false;
       if (state.filter === 'paid' && (r.monthlyUsd == null || r.free)) return false;
       if (q && r.name.toLowerCase().indexOf(q) === -1 && r.slug.toLowerCase().indexOf(q) === -1) return false;
@@ -865,6 +913,9 @@
     if (r.apiOnly) flags.push('仅出现在模型接口，Go 页面未展示');
     if (r.unpublished) flags.push('ModelDial 尚未在榜单页发布该配置，分数仅供参考');
     if (r.note) flags.push(r.note);
+    if (r.dominated) {
+      flags.push('被同系列的 ' + r.dominatedBy + ' 全面压制（月可调用更少，且无评分或评分更低），默认已隐藏');
+    }
     if (r.conflict) {
       flags.push('月度额度接口返回 ' + fmtUsd(r.monthlyUsdApi) + '，与页面 ' + fmtUsd(r.monthlyUsd) + ' 不一致，此处采用页面值');
     }
@@ -888,6 +939,7 @@
     if (r.confidence === 'family') tags.push('<span class="tag tag--family">同系列</span>');
     if (r.confidence === 'none') tags.push('<span class="tag tag--none">无评分</span>');
     if (r.unpublished) tags.push('<span class="tag tag--unpub">未发布</span>');
+    if (r.dominated) tags.push('<span class="tag tag--dom">全面落败</span>');
     if (r.free) tags.push('<span class="tag tag--free">免费</span>');
     if (r.conflict) tags.push('<span class="tag tag--conflict">额度冲突</span>');
     if (r.priceStale) tags.push('<span class="tag tag--conflict">按 Console 值</span>');
@@ -966,7 +1018,24 @@
       }
     }
 
+    renderDomNote();
     renderSummary();
+  }
+
+  /* ---------- 同系列压制提示 ---------- */
+
+  function renderDomNote() {
+    var note = document.getElementById('domNote');
+    if (!note) return;
+    var hidden = state.rows.filter(function (r) { return r.dominated; });
+    if (state.hideDominated && hidden.length) {
+      note.hidden = false;
+      note.innerHTML = '已默认隐藏 ' + hidden.length + ' 个被同系列全面压制的模型：' +
+        hidden.map(function (r) { return '<b>' + esc(r.name) + '</b>'; }).join('、') +
+        ' —— 同系列里有评分与月可调用均更高的选择，切换「全部显示」可查看。';
+    } else {
+      note.hidden = true;
+    }
   }
 
   /* ---------- 状态条 ---------- */
@@ -1177,15 +1246,24 @@
       render();
     });
 
-    document.querySelector('.seg').addEventListener('click', function (e) {
-      var btn = e.target.closest('button[data-filter]');
-      if (!btn) return;
-      state.filter = btn.getAttribute('data-filter');
-      var all = this.querySelectorAll('button[data-filter]');
-      for (var i = 0; i < all.length; i++) {
-        all[i].setAttribute('aria-pressed', all[i] === btn ? 'true' : 'false');
-      }
-      render();
+    document.querySelectorAll('.seg').forEach(function (seg) {
+      seg.addEventListener('click', function (e) {
+        var filterBtn = e.target.closest('button[data-filter]');
+        var famBtn = e.target.closest('button[data-family]');
+        var btn = filterBtn || famBtn;
+        if (!btn) return;
+        if (btn.getAttribute('aria-pressed') === 'true') return;
+        var all = seg.querySelectorAll('button');
+        for (var i = 0; i < all.length; i++) {
+          all[i].setAttribute('aria-pressed', all[i] === btn ? 'true' : 'false');
+        }
+        if (filterBtn) {
+          state.filter = filterBtn.getAttribute('data-filter');
+        } else {
+          state.hideDominated = famBtn.getAttribute('data-family') === 'hide';
+        }
+        render();
+      });
     });
 
     document.getElementById('refresh').addEventListener('click', function () {

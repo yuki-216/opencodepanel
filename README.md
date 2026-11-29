@@ -72,8 +72,17 @@
 | 五轴评分 | `modeldial.com/data/overview.json` | ❌ 无 CORS，脚本抓 |
 | Console 值对账基准 | `opencode.ai/console/go` | ❌ 无 CORS，脚本抓 |
 
-页面打开时实时拉取前两个，**调用次数由官方算法现场算出**（工作负载档案每次随快照重新提取）；
-后两个用内嵌快照兜底与对账，接口不可达时自动降级为「离线快照」。
+页面打开时按四条通道取数：
+
+1. **实时 API**（有 CORS）：模型清单、月度额度、单价、三轴批次——每次打开直接拉；
+2. **官方算法现场计算**：调用次数 = 工作负载档案（随快照更新）× 实时额度与单价；
+3. **同源文件** `data/radar-fiveaxis.json`（Actions 每天随页面一起提交）：五轴评分与
+   工作负载常量，页面用相对路径 fetch——同源请求不受 CORS 限制，数据 ≤24h 新鲜；
+4. **内嵌快照**：`file://` 打开或文件缺失时的兜底，接口全部不可达时显示「离线快照」。
+
+其中五轴评分无法从 modeldial 直接获取（`overview.json` 无 CORS，公开代理在其
+1.6MB/12s 首字节的响应上全部超时），同源文件是静态部署下的解法；若官方日后为
+`overview.json` 开放 CORS，页面加一条 fetch 即可直连。
 
 ### 刷新快照
 
@@ -149,7 +158,7 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 - `index.html` — 配额总览（HTML/CSS/JS 内联，单文件）。
 - `models.html` — 模型账本（HTML/CSS/JS + 内嵌快照数据，单文件）。
-- `refresh-models.mjs` — 重建 `models.html` 内嵌快照的 Node 脚本（Actions 与本地共用）。
+- `refresh-models.mjs` — 重建快照：注入 `models.html` + 写出 `data/radar-fiveaxis.json`（Actions 与本地共用）。
 - `.github/workflows/refresh-models.yml` — 每天自动刷新快照的工作流。
 - `README.md` — 本文件。
 

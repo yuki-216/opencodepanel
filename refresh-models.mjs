@@ -16,7 +16,7 @@
  *   node refresh-models.mjs --go-file go.html --radar-file radar.json --latest-file latest.json --api-file api.json
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -281,7 +281,7 @@ function buildFiveAxis(raw, names) {
 }
 
 function buildThreeAxis(latest) {
-  const rows = (latest.rankings ?? []).map((r) => ({
+  const rows = ((latest && latest.rankings) ?? []).map((r) => ({
     id: r.id,
     provider: r.provider,
     model: r.model,
@@ -333,11 +333,18 @@ async function main() {
   const pageRows = parseGoPage(goHtml);
   console.log(`${pageRows.length} 行`);
 
+  // 三轴数据页面自己会实时拉（有 CORS），脚本里仅作展示补充，失败不阻断
+  let latest = null;
   say('ModelDial 三轴榜单 … ');
-  const latest = local.latest
-    ? JSON.parse(await readFile(join(HERE, local.latest), 'utf8'))
-    : await get(URLS.latest, 'modeldial latest.json', { json: true });
-  console.log(`${latest.rankings?.length ?? 0} 条`);
+  try {
+    latest = local.latest
+      ? JSON.parse(await readFile(join(HERE, local.latest), 'utf8'))
+      : await get(URLS.latest, 'modeldial latest.json', { json: true });
+    console.log(`${latest.rankings?.length ?? 0} 条`);
+  } catch (e) {
+    console.log('抓取失败，跳过（页面打开时会实时拉取）');
+    latest = { rankings: [], overallBatch: {} };
+  }
 
   say('ModelDial 五轴榜单 … ');
   const overview = local.radar
@@ -418,6 +425,21 @@ async function main() {
   html = html.replace(re, `$1${payload.replace(/<\/script/gi, '<\\/script')}$2`);
   await writeFile(htmlPath, html, 'utf8');
   console.log(`已注入 ${htmlPath}（${(payload.length / 1024).toFixed(0)} KB）`);
+
+  // 同源五轴文件：部署后页面用相对路径 fetch 它（同源无 CORS），
+  // 打开页面即可拿到 Actions 提交的最新评分，不必等重新内嵌。
+  const fiveFile = {
+    schema: 1,
+    builtAt: data.builtAt,
+    usageModel: data.usageModel,
+    fiveAxis: data.fiveAxis,
+    coverage: data.coverage,
+  };
+  const dataDir = join(dirname(htmlPath), 'data');
+  await mkdir(dataDir, { recursive: true });
+  const dataPath = join(dataDir, 'radar-fiveaxis.json');
+  await writeFile(dataPath, JSON.stringify(fiveFile), 'utf8');
+  console.log(`已写出 ${dataPath}（${(JSON.stringify(fiveFile).length / 1024).toFixed(0)} KB）`);
 }
 
 main().catch((e) => {

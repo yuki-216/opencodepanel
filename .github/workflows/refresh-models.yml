@@ -37,7 +37,7 @@ jobs:
           else
             git config user.name "ocg-bot"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add models.html
+            git add models.html data/radar-fiveaxis.json
             git commit -m "刷新模型账本快照 $(date -u +%F)"
             git push
           fi

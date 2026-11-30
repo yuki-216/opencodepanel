@@ -144,8 +144,7 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 Hy4 preview 是旧预览残留，正式 Hy4 同时存在时整行移除；ModelDial `hiddenModelIds` 中的未发布配置一律不作为评分来源。Hy4 只采用正式 `hy4-dev` 的 54.68 分。
 
-HungerG Free 对应榜单 `qoder/hmodel`（mac-gateway 渠道，max 档，五轴 55.04），标「同系列」仅供参考；
-它不是独立免费版评测。Kimi K2.7 Code 对应榜单 Kimi K2.8 (Coding)，也属跨版本参考。
+HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max 档，五轴 55.04），标为精确映射；Free 只是 OpenCode 的活动标识。Hy4 flash Free 同理。Kimi K2.7 Code 对应榜单 Kimi K2.8 (Coding)，也属跨版本参考。
 
 ### 基准模型筛选
 

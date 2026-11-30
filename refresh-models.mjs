@@ -55,8 +55,8 @@ const MATCH = {
   'muse-spark-1.2-contributor': [null, 'none'],
   'muse-spark-1.3-contributor': ['muse-spark-1.3-contributor', 'exact'],
   'beam-free': [null, 'none'],
-  'hungerg-free': ['qoder/hmodel', 'family'],
-  'hy4-flash-free': ['hy4-flash-dev', 'family'],
+  'hungerg-free': ['qoder/hmodel', 'exact'],
+  'hy4-flash-free': ['hy4-flash-dev', 'exact'],
   'iceman-contributor-free': [null, 'none'],
 };
 
@@ -66,8 +66,8 @@ const NOTE = {
   hy3: '榜单未收录 Hy3',
   'qwen3.7-plus': '榜单未收录 Qwen3.7 Plus',
   'muse-spark-1.2-contributor': '榜单只有 Muse Spark 1.3',
-  'hungerg-free': '复用 HungerG 参考分，非独立免费版评测',
-  'hy4-flash-free': '榜单为 HY4-flash，免费版未独立评测',
+  'hungerg-free': '同一 HungerG 模型；Free 是 OpenCode 活动标识',
+  'hy4-flash-free': '同一 HY4-flash 模型；Free 是 OpenCode 活动标识',
   'beam-free': '限时免费模型，榜单未收录',
   'iceman-contributor-free': '限时免费模型，榜单未收录',
   hy4: '榜单显示名为 HY4',

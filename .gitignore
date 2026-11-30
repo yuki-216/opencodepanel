@@ -3,3 +3,5 @@
 .zcode-site/
 Thumbs.db
 .DS_Store
+
+current-go*.html

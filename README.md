@@ -131,6 +131,17 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 与 Console 值不一致时（如 Gemini 4 Argon 的 50% 限时折扣，API 只发列表价），
 以 Console 快照为准并标注「按 Console 值」。
 
+### 模型映射审计
+
+32 个 Go 聊天模型逐一核对 ModelDial 的 67 个模型：26 个有对应评分，6 个确实无记录
+（GLM-5.2、Hy3、Qwen3.7 Plus、Muse Spark 1.2 Contributor、Beam Free、Iceman Contributor Free）。
+匹配策略：**显式精确映射优先 → 名称规范化完全相等自动匹配 → 仍无结果才标无评分**。
+规范化会去掉括号日期（1017/0910）、Contributor/Free 包装词与空格标点，但保留版本号，避免误配。
+脚本内置健康检查：任何 `confidence: exact` 的显式映射在榜单中不存在就立即失败，Actions 不会静默提交坏数据。
+
+HungerG Free 对应榜单 `qoder/hmodel`（mac-gateway 渠道，max 档，五轴 55.04），标「同系列」仅供参考；
+它不是独立免费版评测。Kimi K2.7 Code 对应榜单 Kimi K2.8 (Coding)，也属跨版本参考。
+
 ### 数据标注
 
 - **同系列** — Go 上的模型与榜单记录版本不同（如 K2.7 Code 对 K2.8 Coding），分数仅供参考。

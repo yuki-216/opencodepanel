@@ -60,7 +60,7 @@ const MATCH = {
   'muse-spark-1.2-contributor': [null, 'none'],
   'muse-spark-1.3-contributor': ['muse-spark-1.3-contributor', 'exact'],
   'beam-free': [null, 'none'],
-  'hungerg-free': [null, 'none'],
+  'hungerg-free': ['qoder/hmodel', 'family'],
   'hy4-flash-free': ['hy4-flash-dev', 'family'],
   'iceman-contributor-free': [null, 'none'],
 };
@@ -71,7 +71,7 @@ const NOTE = {
   hy3: '榜单未收录 Hy3',
   'qwen3.7-plus': '榜单未收录 Qwen3.7 Plus',
   'muse-spark-1.2-contributor': '榜单只有 Muse Spark 1.3',
-  'hungerg-free': '免费限时模型，ModelDial 榜单未收录',
+  'hungerg-free': '榜单为 HungerG（非独立免费版评测），分数仅供参考',
   'hy4-flash-free': '榜单为 HY4-flash，免费版未独立评测',
   'beam-free': '限时免费模型，榜单未收录',
   'iceman-contributor-free': '限时免费模型，榜单未收录',
@@ -140,7 +140,7 @@ function parseGoPage(html) {
   });
 }
 
-function assemble(row, apiModel, apiOnly = false) {
+function assemble(row, apiModel, apiOnly = false, autoModelId = null) {
   const mu = (apiModel?.go?.monthly_usage) ?? {};
   const cost = apiModel?.cost?.text ?? null;
   const htmlMonthly = row.monthlyUsdHtml;
@@ -160,7 +160,10 @@ function assemble(row, apiModel, apiOnly = false) {
   const monthlyRequests =
     reqPerUsd != null && monthlyUsd != null ? reqPerUsd * monthlyUsd : row.est5h != null ? row.est5h * 5 : null;
 
-  const [modelId, confidence] = MATCH[row.slug] ?? [null, 'none'];
+  const manual = MATCH[row.slug];
+  // 显式映射优先；其次名称规范化完全相等；最后才判无记录。
+  const modelId = manual ? manual[0] : autoModelId;
+  const confidence = manual ? manual[1] : (autoModelId ? 'exact' : 'none');
 
   return {
     slug: row.slug,
@@ -192,7 +195,29 @@ function assemble(row, apiModel, apiOnly = false) {
   };
 }
 
-function buildGoModels(apiModels, pageRows) {
+// 名称规范化自动匹配：去空格、连字符、括号、版本日期与免费/Contributor 等包装词。
+// 只接受规范化后完全相等的名称；Preview 与正式版分开，避免误配。
+function normalizeModelName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\(1017\)|\(0910\)/g, '')
+    .replace(/contributor/g, '')
+    .replace(/free/g, '')
+    .replace(/preview/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function autoMatchModel(goModel, modelNames) {
+  const n = normalizeModelName(goModel.name);
+  if (!n) return null;
+  const hits = [];
+  for (const [display, modelId] of modelNames) {
+    if (normalizeModelName(display) === n) hits.push(modelId);
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
+function buildGoModels(apiModels, pageRows, modelNames) {
   const api = new Map();
   for (const m of apiModels) {
     if (m.type && m.type !== 'chat') continue;
@@ -205,11 +230,12 @@ function buildGoModels(apiModels, pageRows) {
   for (const row of pageRows) {
     const a = api.get(row.slug) ?? null;
     if (a) seen.add(row.slug);
-    out.push(assemble(row, a));
+    const auto = a ? autoMatchModel(a, modelNames) : null;
+    out.push(assemble(row, a, false, auto));
   }
   for (const [id, a] of api) {
     if (seen.has(id)) continue;
-    out.push(assemble({ slug: id, name: a.name ?? id, est5h: null, monthlyUsdHtml: null }, a, true));
+    out.push(assemble({ slug: id, name: a.name ?? id, est5h: null, monthlyUsdHtml: null }, a, true, autoMatchModel(a, modelNames)));
   }
   return out;
 }
@@ -361,7 +387,8 @@ async function main() {
     : await get(URLS.overview, 'modeldial overview.json', { json: true });
   console.log(`${overview.snapshot?.entries?.length ?? 0} 条`);
 
-  const goModels = buildGoModels(apiModels, pageRows);
+  const modelNames = Object.entries(overview.displayNames ?? {});
+  const goModels = buildGoModels(apiModels, pageRows, modelNames);
   const five = buildFiveAxis(overview, overview.displayNames ?? {});
   const three = buildThreeAxis(latest);
 
@@ -419,6 +446,14 @@ async function main() {
   );
   if (data.coverage.missing.length) console.log(`无榜单数据：${data.coverage.missing.join(', ')}`);
   if (data.coverage.conflicts.length) console.log(`页面与 API 月额度不一致：${data.coverage.conflicts.join(', ')}`);
+
+  // 映射健康检查：所有 explicit exact 映射必须真实存在于榜单；否则立即失败，
+  // 防止模型改名/下架后静默显示无评分。
+  const missingExact = Object.entries(MATCH)
+    .filter(([slug, [mid, confidence]]) => confidence === 'exact' && (!mid || !five.byModel[mid]))
+    .map(([slug]) => slug);
+  if (missingExact.length) throw new Error(`显式精确映射失效：${missingExact.join(', ')}（榜单可能已改名或移除）`);
+  console.log(`映射健康检查通过：${Object.keys(five.byModel).length} 个榜单模型，${data.coverage.exact} 个精确映射`);
 
   const payload = JSON.stringify(data);
 

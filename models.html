@@ -960,21 +960,44 @@
     });
 
     // 五轴单项全表冠军：基准筛选下豁免，不受当前搜索/筛选影响。
+    // 每轴只有一个豁免名额；并列最高时先比五轴综合分，再比 5 小时调用量。
     var axisKeys = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'];
-    var champions = {};
-    axisKeys.forEach(function (key) {
-      var vals = out.map(function (r) { return r[key]; }).filter(function (v) { return v != null && isFinite(v); });
-      if (vals.length) champions[key] = Math.max.apply(null, vals);
-    });
     out.forEach(function (r) {
       r.championAxes = {};
       r.axisChampion = false;
-      axisKeys.forEach(function (key) {
-        if (r[key] != null && r[key] === champions[key]) {
-          r.championAxes[key] = true;
-          r.axisChampion = true;
+    });
+    axisKeys.forEach(function (key) {
+      var best = null;
+      out.forEach(function (r) {
+        var value = r[key];
+        if (value == null || !isFinite(value)) return;
+        if (!best || value > best[key]) {
+          best = r;
+          return;
         }
+        if (value !== best[key]) return;
+        // 并列最高：综合分优先；仍并列则调用量优先（免费按 ∞）。
+        var mineOverall = r.overall != null ? r.overall : -Infinity;
+        var bestOverall = best.overall != null ? best.overall : -Infinity;
+        if (mineOverall !== bestOverall) {
+          if (mineOverall > bestOverall) best = r;
+          return;
+        }
+        var mineReq = requestCount(r);
+        var bestReq = requestCount(best);
+        mineReq = mineReq == null ? -Infinity : mineReq;
+        bestReq = bestReq == null ? -Infinity : bestReq;
+        if (mineReq !== bestReq) {
+          if (mineReq > bestReq) best = r;
+          return;
+        }
+        // 完全并列时保持榜单顺序稳定，未发布配置不抢正式名额。
+        if (best.unpublished && !r.unpublished) best = r;
       });
+      if (best) {
+        best.championAxes[key] = true;
+        best.axisChampion = true;
+      }
     });
 
     return out;
@@ -1167,7 +1190,7 @@
     } else if (!state.baseline && r.dominated) {
       flags.push('被 ' + r.dominatedBy + ' 全面压制，默认隐藏');
     }
-    if (state.baseline && r.axisChampion) flags.push('五轴任一单项为全表最高，豁免基准筛选');
+    if (state.baseline && r.axisChampion) flags.push('五轴单项为全表最高，独占该轴唯一豁免名额');
     if (r.conflict) {
       flags.push('Console 页面仍显示 ' + fmtUsd(r.monthlyUsdHtml) + '，实时 API 为 ' + fmtUsd(r.monthlyUsdApi) + '，此处采用实时 API 值');
     }

@@ -161,8 +161,8 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 6. 合并规则固定，不提供额外选项：
    - `oc-go` 不存在 → 新建供应商；
    - `oc-go` 已存在 → 按 `modelId` 补充或更新模型，不删除未勾选模型；
-   - 兼容旧 `opencode-go-chat` 供应商 → 自动迁移 ID/名称，保留原 API Key；
-   - 同步迁移内置与插件子代理的供应商引用；
+   - 不修改、不迁移 `opencode-go-chat` 等既有供应商，也不改子代理配置；
+   - `oc-go` 是独立的新供应商，API Key 导入后需在 ZCode 中单独填写；
    - 写入前备份供应商和子代理配置，临时文件同目录原子替换；
    - 检测到导入期间配置被其他程序修改则取消写入。
 7. 重启 ZCode 或新建会话后生效。
@@ -174,12 +174,6 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 # 或指定文件与配置路径
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\import-oc-go.ps1 `
   -JsonPath .\oc-go-models.json -ConfigPath "$env:USERPROFILE\.zcode2\provider_config.json"
-```
-
-仅迁移旧供应商 ID、不修改模型：
-
-```powershell
-.\导入-OC-Go配置.bat -MigrateOnly
 ```
 
 > 导入器使用 Windows 自带的 Windows PowerShell 5.1，无需安装 Node 或 Python。

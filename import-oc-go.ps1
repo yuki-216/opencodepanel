@@ -4,9 +4,7 @@
 
   [string]$ConfigPath,
 
-  [switch]$DryRun,
-
-  [switch]$MigrateOnly
+  [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -157,12 +155,11 @@ if ($export.schemaVersion -ne 1) {
 if (-not $export.provider -or $export.provider.providerId -ne 'oc-go') {
   throw '导出文件不是 OC Go（providerId 必须为 oc-go）。'
 }
-if (-not $MigrateOnly -and (-not $export.models -or @($export.models).Count -eq 0)) {
+if (-not $export.models -or @($export.models).Count -eq 0) {
   throw '导出文件没有模型。'
 }
 
 $targetProviderId = 'oc-go'
-$legacyProviderId = 'opencode-go-chat'
 $targetProviderName = 'OC Go'
 $templateId = 'opencode-go-chat'
 
@@ -194,28 +191,7 @@ $manualRules = @($config.config.modelConfigRules.manualProviderModelRules)
 $providerOrder = @($config.config.providerOrder)
 
 $provider = $providerRules | Where-Object { $_.providerId -eq $targetProviderId } | Select-Object -First 1
-$migrated = $false
-
-if (-not $provider -and ($providerRules | Where-Object { $_.providerId -eq $legacyProviderId })) {
-  $provider = $providerRules | Where-Object { $_.providerId -eq $legacyProviderId } | Select-Object -First 1
-  $provider.providerId = $targetProviderId
-  $provider.providerName = $targetProviderName
-  foreach ($rule in $modelRules) {
-    if ($rule.providerId -eq $legacyProviderId) {
-      $rule.providerId = $targetProviderId
-    }
-  }
-  foreach ($rule in $manualRules) {
-    if ($rule.providerId -eq $legacyProviderId) {
-      $rule.providerId = $targetProviderId
-    }
-  }
-  $providerOrder = @($providerOrder | ForEach-Object {
-    if ($_ -eq $legacyProviderId) { $targetProviderId } else { $_ }
-  })
-  $migrated = $true
-}
-
+# 只操作 oc-go；绝不修改或迁移 opencode-go-chat 等既有供应商。
 if (-not $provider) {
   $provider = [pscustomobject]@{
     providerId = $targetProviderId
@@ -303,24 +279,6 @@ $config.config.providerConfigRules.providerRules = @($providerRules)
 $config.config.modelConfigRules.providerModelRules = @($modelRules)
 $config.config.modelConfigRules.manualProviderModelRules = @($manualRules)
 
-# 子代理模型选择也引用 providerId；同步迁移，避免 Explore 等角色仍指向旧供应商。
-$agentsStatePath = Join-Path (Split-Path -Parent $ConfigPath) 'agents-state.json'
-$agentsState = $null
-$agentsStateBackup = $null
-if (Test-Path -LiteralPath $agentsStatePath) {
-  $agentsState = Get-Content -LiteralPath $agentsStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
-  $agentsStateHash = (Get-FileHash -LiteralPath $agentsStatePath -Algorithm SHA256).Hash
-  foreach ($selectionName in @('builtInModelSelectionOverrides', 'pluginAgentModelSelectionOverrides')) {
-    $selections = $agentsState.$selectionName
-    if ($null -eq $selections) { continue }
-    foreach ($property in $selections.PSObject.Properties) {
-      if ($property.Value.providerId -eq $legacyProviderId) {
-        $property.Value.providerId = $targetProviderId
-      }
-    }
-  }
-}
-
 if ($DryRun) {
   Write-Host '[DryRun] 不写入文件。'
 }
@@ -338,25 +296,13 @@ else {
   if ($backup) {
     Write-Host "备份：$backup"
   }
-  if ($agentsState) {
-    if ((Get-FileHash -LiteralPath $agentsStatePath -Algorithm SHA256).Hash -ne $agentsStateHash) {
-      throw '子代理配置在导入过程中被其他程序修改，供应商配置已写入但子代理迁移未完成。请重试。'
-    }
-    $agentsTimestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $agentsStateBackup = "$agentsStatePath.bak-$agentsTimestamp"
-    Copy-Item -LiteralPath $agentsStatePath -Destination $agentsStateBackup
-    Write-AtomicJson -Path $agentsStatePath -Data $agentsState
-    Write-Host "子代理配置备份：$agentsStateBackup"
-  }
+
 }
 
 Write-Host ('供应商：{0}（{1}）' -f $targetProviderName, $targetProviderId)
 Write-Host ('新增模型规则：{0}；更新模型规则：{1}' -f $added, $updated)
 Write-Host ('供应商模型总数：{0}' -f @($provider.config.personalModelIds).Count)
 Write-Host "配置：$ConfigPath"
-if ($migrated) {
-  Write-Host '已从旧供应商 opencode-go-chat 迁移为 oc-go，并保留原 API Key。'
-}
 if (-not $DryRun) {
   Write-Host '完成。请重启 ZCode 或新建会话，使供应商与模型配置生效。'
 }

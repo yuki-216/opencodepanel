@@ -70,8 +70,6 @@ const NOTE = {
   'hy4-flash-free': '同一 HY4-flash 模型；Free 是 OpenCode 活动标识',
   'beam-free': '限时免费模型，榜单未收录',
   'iceman-contributor-free': '限时免费模型，榜单未收录',
-  hy4: '榜单显示名为 HY4',
-  'deepseek-v4.1-flash': '榜单显示名为 DeepSeek V4.1 Flash (1017)',
 };
 
 /** 正式模型存在时丢弃旧预览入口，避免重复行与未发布分数混入。 */

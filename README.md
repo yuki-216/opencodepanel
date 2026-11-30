@@ -146,6 +146,12 @@ Hy4 preview 是旧预览残留，正式 Hy4 同时存在时整行移除；ModelD
 
 HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max 档，五轴 55.04），标为精确映射；Free 只是 OpenCode 的活动标识。Hy4 flash Free 同理。Kimi K2.7 Code 对应榜单 Kimi K2.8 (Coding)，也属跨版本参考。
 
+### 限制信息与宣传过滤
+
+模型接口的 `go.limited_regions`、`go.monthly_usage === null`（限时免费）、`go.training`
+被转换为独立「限制」提示，只有存在限制时才显示。API 的 `description` 属于供应商宣传文案，
+不进入页面数据、也不展示；模型规格与能力仍全部来自结构化字段。
+
 ### 模型能力
 
 展开模型明细可查看实时 API 返回的 `modalities` 与 `capabilities`：

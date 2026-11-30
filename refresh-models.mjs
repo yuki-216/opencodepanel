@@ -60,7 +60,7 @@ const MATCH = {
   'muse-spark-1.2-contributor': [null, 'none'],
   'muse-spark-1.3-contributor': ['muse-spark-1.3-contributor', 'exact'],
   'beam-free': [null, 'none'],
-  'hungerg-free': ['qoder/hmodel', 'family'],
+  'hungerg-free': [null, 'none'],
   'hy4-flash-free': ['hy4-flash-dev', 'family'],
   'iceman-contributor-free': [null, 'none'],
 };
@@ -71,7 +71,7 @@ const NOTE = {
   hy3: '榜单未收录 Hy3',
   'qwen3.7-plus': '榜单未收录 Qwen3.7 Plus',
   'muse-spark-1.2-contributor': '榜单只有 Muse Spark 1.3',
-  'hungerg-free': '榜单为付费版 HungerG，免费版未独立评测',
+  'hungerg-free': '免费限时模型，ModelDial 榜单未收录',
   'hy4-flash-free': '榜单为 HY4-flash，免费版未独立评测',
   'beam-free': '限时免费模型，榜单未收录',
   'iceman-contributor-free': '限时免费模型，榜单未收录',
@@ -152,10 +152,10 @@ function assemble(row, apiModel, apiOnly = false) {
     reqPerUsd = (row.est5h * 5) / htmlMonthly;
   }
 
-  // 页面与 API 的月额度不一致时以页面为准：页面的 est5h 与月额度在同一张表里
-  // 相互自洽，而 API 偶有滞后。冲突会写进 coverage 并在界面上标出。
+  // API 是实时权威源；页面表可能仍显示旧值（例如 Kimi K3.1 Pro 当前 API 为 $60，
+  // Console 页面仍缓存 $15）。页面只用于对账提示，不能覆盖实时 API 值。
   const conflict = htmlMonthly != null && apiMonthly != null && Math.abs(htmlMonthly - apiMonthly) > 0.01;
-  const monthlyUsd = conflict ? htmlMonthly : (apiMonthly ?? htmlMonthly ?? null);
+  const monthlyUsd = apiMonthly ?? htmlMonthly ?? null;
 
   const monthlyRequests =
     reqPerUsd != null && monthlyUsd != null ? reqPerUsd * monthlyUsd : row.est5h != null ? row.est5h * 5 : null;
@@ -232,12 +232,21 @@ async function extractUsageModel(goHtml) {
     } catch {
       continue;
     }
-    const pair = js.match(/Er=(\{[^}]*\}),Dr=(\{.*?\}),Or=/s);
+    // 新版：Dr 默认、Or 覆盖；旧版：Er 默认、Dr 覆盖
+    let pair = js.match(/Dr=(\{[^}]*\}),Or=(\{.*?\}),[A-Za-z_$][A-Za-z0-9_$]*=/s);
     if (pair) {
       const parse = (t) => JSON.parse(t.replace(/([{,])([A-Za-z0-9_$-]+):/g, '$1"$2":'));
       out.default = parse(pair[1]);
       out.overrides = parse(pair[2]);
       out.source = path;
+    } else {
+      pair = js.match(/Er=(\{[^}]*\}),Dr=(\{.*?\}),Or=/s);
+      if (pair) {
+        const parse = (t) => JSON.parse(t.replace(/([{,])([A-Za-z0-9_$-]+):/g, '$1"$2":'));
+        out.default = parse(pair[1]);
+        out.overrides = parse(pair[2]);
+        out.source = path;
+      }
     }
     const limit = js.match(/product:\`go\`[\s\S]{0,400}?fiveHoursFromFirstUseMicroCents:(\d+)n[\s\S]{0,200}?paidPeriodMicroCents:(\d+)n/);
     if (limit) {

@@ -543,7 +543,7 @@
     <section class="method" aria-label="口径说明">
       <div>
         <h3>怎么算的</h3>
-        <p>Console 公开了完整算法（内置在前端代码里）：每个模型各有一份「典型请求」token 档案，乘以单价得到单次成本；5 小时窗口固定为月度的 20%。主表与明细统一展示 5 小时调用次数。额度与单价每次打开从 API 实时读取。</p>
+        <p>Console 公开了完整算法（内置在前端代码里）：每个模型各有一份「典型请求」token 档案，乘以单价得到单次成本；5 小时窗口固定为月度的 20%。主表与明细统一展示 5 小时调用次数。月额度与单价全部采用实时 API 值；Console 页面缓存值不参与调用次数计算。</p>
         <span class="formula">单次成本 = (输入×输入价 + 缓存×缓存价 + 输出×输出价) ÷ 1M
 5 小时调用 = 20% × 月额度 ÷ 单次成本
 每次请求成本 = $10 ÷ (5 小时调用 × 5)
@@ -556,7 +556,7 @@
       </div>
       <div>
         <h3>数据从哪来</h3>
-        <p>模型清单、月度额度与单价来自 opencode 的公开模型接口；典型请求档案与 20% 窗口比例取自 Console 的公开前端代码（每次快照重新提取）；五轴评分来自 ModelDial 的公开雷达快照。</p>
+        <p>模型清单、月度额度与单价全部来自 opencode 的公开模型接口；典型请求档案与 20% 窗口比例取自 Console 的公开前端代码（每次快照重新提取）；五轴评分来自 ModelDial 的公开雷达快照。</p>
         <p>带「同系列」标记的模型，榜单上是相近但不同版本，分数仅供参考。</p>
       </div>
     </section>
@@ -675,30 +675,16 @@
       var w = (um.overrides || {})[m.slug] || um.default || null;
       var monthlyRequests = null;
       var est5h = null;
-      var priceStale = false;
       if (m.free || m.monthlyUsd == null) {
         // 免费模型：官方口径为无限量
         monthlyRequests = null;
       } else {
-        var computed = null;
+        // 调用次数只由实时 API 的月额度与单价计算，不采用 Console 页面缓存值。
+        // Gemini 4 Argon 等模型在 Console 展示的折扣/旧数字不作为数据源。
         if (w && m.priceIn != null && m.priceOut != null) {
           var cachePrice = m.priceCacheRead != null ? m.priceCacheRead : m.priceIn;
           var perReq = (w.input * m.priceIn + w.cached * cachePrice + w.output * m.priceOut) / 1e6;
-          if (perReq > 0) computed = round3((um.fiveHourShare || 0.2) * m.monthlyUsd / perReq);
-        }
-        if (computed != null && m.est5h != null && m.monthlyUsdHtml === m.monthlyUsd) {
-          // 仅当 Console 与 API 的月额度一致时，次数差异才可能来自单价折扣；
-          // 月额度本身不一致（如 Kimi K3.1 Pro 的页面缓存旧值）时完全信任 API。
-          if (Math.abs(computed - m.est5h) > Math.max(1, m.est5h * 0.01)) {
-            est5h = m.est5h;
-            priceStale = true;
-          } else {
-            est5h = computed;
-          }
-        } else if (computed != null) {
-          est5h = computed;
-        } else if (m.est5h != null) {
-          est5h = m.est5h;
+          if (perReq > 0) est5h = round3((um.fiveHourShare || 0.2) * m.monthlyUsd / perReq);
         }
         if (est5h != null) monthlyRequests = est5h * 5;
       }
@@ -713,8 +699,6 @@
         monthlyUsd: m.monthlyUsd,
         monthlyRequests: monthlyRequests,
         est5h: est5h,
-        est5hConsole: m.est5h,
-        priceStale: priceStale,
         perDollar: perDollar,
         perRequest: perDollar != null ? PLAN_PRICE / perDollar : null,
         overall: overall,
@@ -1006,9 +990,6 @@
     if (r.conflict) {
       flags.push('Console 页面仍显示 ' + fmtUsd(r.monthlyUsdHtml) + '，实时 API 为 ' + fmtUsd(r.monthlyUsdApi) + '，此处采用实时 API 值');
     }
-    if (r.priceStale) {
-      flags.push('API 单价与 Console 展示存在差异（可能为限时折扣或缓存），此处采用 Console 值 ' + fmt(r.est5hConsole) + ' 次/5 小时');
-    }
     if (r.description) flags.push(r.description);
 
     var noteHtml = '';
@@ -1029,7 +1010,6 @@
     if (r.dominated) tags.push('<span class="tag tag--dom">全面落败</span>');
     if (r.free) tags.push('<span class="tag tag--free">免费</span>');
     if (r.conflict) tags.push('<span class="tag tag--conflict">额度冲突</span>');
-    if (r.priceStale) tags.push('<span class="tag tag--conflict">按 Console 值</span>');
 
     var meta = '<div class="model-meta">' +
       '<span class="model-slug">' + esc(r.slug) + '</span>' +

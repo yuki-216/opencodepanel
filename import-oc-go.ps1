@@ -170,7 +170,6 @@ if (-not $export.models -or @($export.models).Count -eq 0) {
 
 $targetProviderId = 'oc-go'
 $targetProviderName = 'OC Go'
-$templateId = 'opencode-go-chat'
 
 $originalHash = $null
 if (Test-Path -LiteralPath $ConfigPath) {
@@ -204,7 +203,6 @@ $provider = $providerRules | Where-Object { $_.providerId -eq $targetProviderId 
 if (-not $provider) {
   $provider = [pscustomobject]@{
     providerId = $targetProviderId
-    templateId = $templateId
     providerName = $targetProviderName
     config = [pscustomobject]@{
       group = 'standard-personal'
@@ -218,9 +216,8 @@ if (-not $provider) {
 }
 else {
   $provider.providerName = $targetProviderName
-  if (-not $provider.templateId) {
-    $provider.templateId = $templateId
-  }
+  # 移除旧导出文件写入的 templateId，避免继承内置预设模型。
+  $provider.PSObject.Properties.Remove('templateId')
   if (-not $provider.config) {
     $provider.config = [pscustomobject]@{}
   }
@@ -238,6 +235,8 @@ if (-not $provider.config.personalModelIds) {
 if (-not $provider.config.modelOrder) {
   $provider.config.modelOrder = @()
 }
+# 没有 templateId 后，modelOrder 只保留当前 personalModelIds，清除旧模板残留。
+$provider.config.modelOrder = @($provider.config.personalModelIds)
 
 $added = 0
 $updated = 0

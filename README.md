@@ -151,7 +151,7 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 2. 勾选状态独立保存：搜索、排序、切换同系列显示或基准筛选不会清空已选模型。
 3. 点击「导出 OC Go（N）」下载 `oc-go-models.json`，其中：
    - 供应商 ID 为 `oc-go`，显示名为 `OC Go`，与 ZCode 预设供应商分开；
-   - 保留 `templateId: opencode-go-chat`，用于复用既有 Go 接入模板；
+   - 不设置 `templateId`，避免继承 ZCode 内置模板的不可删除预设模型；
    - 模型配置来自实时 API 的能力字段，**不包含 API Key**。
 4. 双击仓库中的 `导入-OC-Go配置.bat`，选择刚下载的 JSON。
 5. 导入器自动定位 ZCode 个人供应商配置：
@@ -163,7 +163,7 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
    - `oc-go` 已存在 → 按 `modelId` 补充或更新模型，不删除未勾选模型；
    - 不修改、不迁移 `opencode-go-chat` 等既有供应商，也不改子代理配置；
    - `oc-go` 是独立的新供应商，API Key 导入后需在 ZCode 中单独填写；
-   - 写入前备份供应商和子代理配置，临时文件同目录原子替换；
+   - 写入前备份供应商配置，临时文件同目录原子替换；
    - 检测到导入期间配置被其他程序修改则取消写入。
 7. 重启 ZCode 或新建会话后生效。
 

@@ -128,8 +128,7 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 按此复现 Console 页面：**27 个模型两档全部精确吻合**（含 3 位有效数字舍入），
 唯一出入是已知冲突的 kimi-k3.1-pro。发现过程：先试过纯价格回归（中位误差 11%，
 90 分位 30%），怀疑有按模型的隐藏假设——果然在 Console 的构建产物里找到了答案。
-与 Console 值不一致时（如 Gemini 4 Argon 的 50% 限时折扣，API 只发列表价），
-以 Console 快照为准并标注「按 Console 值」。
+调用次数完全采用实时 API 的月额度与单价；Console 页面缓存值不参与计算。
 
 ### 模型映射审计
 
@@ -145,6 +144,46 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 Hy4 preview 是旧预览残留，正式 Hy4 同时存在时整行移除；ModelDial `hiddenModelIds` 中的未发布配置一律不作为评分来源。Hy4 只采用正式 `hy4-dev` 的 54.68 分。
 
 HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max 档，五轴 55.04），标为精确映射；Free 只是 OpenCode 的活动标识。Hy4 flash Free 同理。Kimi K2.7 Code 对应榜单 Kimi K2.8 (Coding)，也属跨版本参考。
+
+### 选择模型并导入 ZCode
+
+1. 表格第一列是复选框，表头复选框只全选**当前筛选后可见**的模型。
+2. 勾选状态独立保存：搜索、排序、切换同系列显示或基准筛选不会清空已选模型。
+3. 点击「导出 OC Go（N）」下载 `oc-go-models.json`，其中：
+   - 供应商 ID 为 `oc-go`，显示名为 `OC Go`，与 ZCode 预设供应商分开；
+   - 保留 `templateId: opencode-go-chat`，用于复用既有 Go 接入模板；
+   - 模型配置来自实时 API 的能力字段，**不包含 API Key**。
+4. 双击仓库中的 `导入-OC-Go配置.bat`，选择刚下载的 JSON。
+5. 导入器自动定位 ZCode 个人供应商配置：
+   - 优先使用 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`；
+   - 否则回退到 `~/.zcode/v2/provider_config.json`；
+   - 可通过 `-ConfigPath` 参数覆盖。
+6. 合并规则固定，不提供额外选项：
+   - `oc-go` 不存在 → 新建供应商；
+   - `oc-go` 已存在 → 按 `modelId` 补充或更新模型，不删除未勾选模型；
+   - 兼容旧 `opencode-go-chat` 供应商 → 自动迁移 ID/名称，保留原 API Key；
+   - 同步迁移内置与插件子代理的供应商引用；
+   - 写入前备份供应商和子代理配置，临时文件同目录原子替换；
+   - 检测到导入期间配置被其他程序修改则取消写入。
+7. 重启 ZCode 或新建会话后生效。
+
+也可在 PowerShell 中执行：
+
+```powershell
+.\导入-OC-Go配置.bat
+# 或指定文件与配置路径
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\import-oc-go.ps1 `
+  -JsonPath .\oc-go-models.json -ConfigPath "$env:USERPROFILE\.zcode2\provider_config.json"
+```
+
+仅迁移旧供应商 ID、不修改模型：
+
+```powershell
+.\导入-OC-Go配置.bat -MigrateOnly
+```
+
+> 导入器使用 Windows 自带的 Windows PowerShell 5.1，无需安装 Node 或 Python。
+> 建议先关闭 ZCode 再导入，避免运行态配置覆盖或并发修改。
 
 ### 限制信息与宣传过滤
 
@@ -178,7 +217,6 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 
 - **同系列** — Go 上的模型与榜单记录版本不同（如 K2.7 Code 对 K2.8 Coding），分数仅供参考。
 - **未发布** — ModelDial 的 `hiddenModelIds` 里、榜单页不展示的配置，分数不参与最高分统计，排序时始终沉底。
-- **额度冲突** — 页面与 API 的月额度不一致（当前仅 `kimi-k3.1-pro`）。页面值与该表自身的 5 小时次数自洽，故采用页面值。
 - **全面落败（默认隐藏，两轮筛选）** —
     1. **初筛（同系列双维）**：去掉版本号与档位后缀后前缀相同的模型里，存在综合分与月可调用均不低于对方且至少一项严格更优者时，被压制者隐藏（评分缺失视作该维落败；免费档按 ∞ 计，如 Hy3 被免费的 Hy4 flash Free 压制）；
     2. **复筛（全库六维）**：初筛幸存者里，五轴分项（后端/前端/知识/审美/可维护）+ 5 小时调用量共六维全面不高于任一幸存者且至少一项严格更优时，也隐藏（不限同系列，如 Step 5 Preview 被 Kimi K3.1 Pro 压制）。
@@ -205,6 +243,7 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 - `index.html` — 配额总览（HTML/CSS/JS 内联，单文件）。
 - `models.html` — 模型账本（HTML/CSS/JS + 内嵌快照数据，单文件）。
 - `refresh-models.mjs` — 重建快照：注入 `models.html` + 写出 `data/radar-fiveaxis.json`（Actions 与本地共用）。
+- `导入-OC-Go配置.bat` / `import-oc-go.ps1` — Windows 双击导入器，自动创建或补充 `OC Go` 供应商。
 - `.github/workflows/refresh-models.yml` — 每天自动刷新快照的工作流。
 - `README.md` — 本文件。
 

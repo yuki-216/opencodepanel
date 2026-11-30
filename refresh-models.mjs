@@ -79,6 +79,11 @@ const NOTE = {
   'deepseek-v4.1-flash': '榜单显示名为 DeepSeek V4.1 Flash (1017)',
 };
 
+// 已废弃的模型别名：目标正式模型同时存在时，丢弃别名行，避免旧入口重复出现。
+const RETIRED_ALIASES = {
+  'hy4-preview': 'hy4',
+};
+
 const PLAN_PRICE = 10;
 
 const decode = (s) =>
@@ -237,7 +242,20 @@ function buildGoModels(apiModels, pageRows, modelNames) {
     if (seen.has(id)) continue;
     out.push(assemble({ slug: id, name: a.name ?? id, est5h: null, monthlyUsdHtml: null }, a, true, autoMatchModel(a, modelNames)));
   }
-  return out;
+
+  // 旧预览入口在正式模型存在时属于重复行，直接移除；不使用其未发布评分。
+  const present = new Set(out.map((m) => m.slug));
+  const retired = [];
+  const filtered = out.filter((m) => {
+    const target = RETIRED_ALIASES[m.slug];
+    if (target && present.has(target)) {
+      retired.push(`${m.slug}→${target}`);
+      return false;
+    }
+    return true;
+  });
+  if (retired.length) console.log(`移除废弃别名：${retired.join(', ')}`);
+  return filtered;
 }
 
 /**
@@ -408,6 +426,13 @@ async function main() {
   const hidden = new Set(five.hiddenModelIds);
   for (const m of goModels) {
     m.unpublished = Boolean(m.modelId && hidden.has(m.modelId));
+    // ModelDial 未发布的配置只存在于底层 evidence，不能代表正式模型参与评分。
+    // 若某个 Go 模型只剩隐藏记录，按无评分处理，绝不拿隐藏分顶上。
+    if (m.unpublished) {
+      m.modelId = null;
+      m.confidence = 'none';
+      m.note = 'ModelDial 仅有未发布配置，不采用其评分';
+    }
   }
 
   const matched = goModels.filter((m) => m.confidence !== 'none');

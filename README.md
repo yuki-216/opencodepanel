@@ -133,11 +133,14 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 ### 模型映射审计
 
-31 个 Go 聊天模型逐一核对 ModelDial 的 67 个模型：25 个有对应评分，6 个确实无记录
+30 个有效 Go 聊天模型（API 返回 31 个，减去废弃 hy4-preview）逐一核对 ModelDial 的 67 个模型：25 个有对应评分，5 个确实无记录
 （GLM-5.2、Hy3、Qwen3.7 Plus、Muse Spark 1.2 Contributor、Beam Free、Iceman Contributor Free）。
 匹配策略：**显式精确映射优先 → 名称规范化完全相等自动匹配 → 仍无结果才标无评分**。
 规范化会去掉括号日期（1017/0910）、Contributor/Free 包装词与空格标点，但保留版本号，避免误配。
 脚本内置健康检查：任何 `confidence: exact` 的显式映射在榜单中不存在就立即失败，Actions 不会静默提交坏数据。
+
+快照（schema 2）只保存五轴评分、显式映射/废弃别名、Console 官方用量常量，约 32KB；
+模型清单、月度额度、token 单价、上下文等信息全部在浏览器打开时从实时 API 组装，不再写入快照。
 
 Hy4 preview 是旧预览残留，正式 Hy4 同时存在时整行移除；ModelDial `hiddenModelIds` 中的未发布配置一律不作为评分来源。Hy4 只采用正式 `hy4-dev` 的 54.68 分。
 

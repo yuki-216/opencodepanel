@@ -474,7 +474,7 @@
         <span class="kpi-n" id="kpi-score-note">五轴综合</span>
       </div>
       <div class="kpi">
-        <span class="kpi-k">每月最多次数</span>
+        <span class="kpi-k">5 小时最多次数</span>
         <span class="kpi-v" id="kpi-req">—</span>
         <span class="kpi-n" id="kpi-req-note">单模型用满额度</span>
       </div>
@@ -543,11 +543,11 @@
     <section class="method" aria-label="口径说明">
       <div>
         <h3>怎么算的</h3>
-        <p>Console 公开了完整算法（内置在前端代码里）：每个模型各有一份「典型请求」token 档案，乘以单价得到单次成本；5 小时窗口固定为月度的 20%。主表展示 5 小时调用次数，明细同时保留月度次数。额度与单价每次打开从 API 实时读取。</p>
+        <p>Console 公开了完整算法（内置在前端代码里）：每个模型各有一份「典型请求」token 档案，乘以单价得到单次成本；5 小时窗口固定为月度的 20%。主表与明细统一展示 5 小时调用次数。额度与单价每次打开从 API 实时读取。</p>
         <span class="formula">单次成本 = (输入×输入价 + 缓存×缓存价 + 输出×输出价) ÷ 1M
 5 小时调用 = 20% × 月额度 ÷ 单次成本
-月可调用 = 5 小时调用 × 5
-性价比 = 五轴综合分 × log₁₀(1 + 月可调用)</span>
+每次请求成本 = $10 ÷ (5 小时调用 × 5)
+性价比 = 五轴综合分 × log₁₀(1 + 5 小时调用 × 5)</span>
       </div>
       <div>
         <h3>为什么用对数</h3>
@@ -652,7 +652,7 @@
 
   var WIN_DIM_LABELS = [
     ['backend', '后端'], ['frontend', '前端'], ['knowledge', '知识'],
-    ['aesthetic', '审美'], ['maintain', '可维护'], ['value', '性价比']
+    ['aesthetic', '审美'], ['maintain', '可维护'], ['est5h', '5小时调用']
   ];
 
   function pickFive(data, modelId) {
@@ -669,7 +669,7 @@
       var overall = five && five.overall != null ? five.overall : null;
       // 官方算法（Console 内置，每次打开按实时数据重算）：
       //   单次请求成本 = (输入×输入价 + 缓存×缓存价 + 输出×输出价) ÷ 1M
-      //   5 小时次数 = 20% × 月额度 ÷ 单次成本；月可调用 = 月额度 ÷ 单次成本
+      //   5 小时次数 = 20% × 月额度 ÷ 单次成本
       // 工作负载档案按模型各有不同（快照每次运行从 Console 代码重新提取）。
       var um = data.usageModel || {};
       var w = (um.overrides || {})[m.slug] || um.default || null;
@@ -750,7 +750,7 @@
     out.forEach(function (r) { if (r.value != null && r.value > max) max = r.value; });
     out.forEach(function (r) { r.valuePct = max > 0 && r.value != null ? (r.value / max) * 100 : null; });
 
-    // 同系列全面落败：系列内存在评分与月可调用均严格更高的模型时，标记被压制者。
+    // 同系列初筛：综合分与 5 小时调用量均不低且至少一项更优时，标记被压制者。
     // 系列划分 = 去掉版本号与档位后缀（flash/pro/max/plus/preview/code/contributor/free）
     // 后的前缀相同，如 kimi-k3 与 kimi-k3.1-pro 同属 kimi 系列。
     var QUAL = { free: 1, flash: 1, pro: 1, max: 1, plus: 1, preview: 1, code: 1, contributor: 1 };
@@ -777,7 +777,7 @@
           if (a === b || b.dominated) return;
           var bReq = b.free ? Infinity : b.monthlyRequests;
           if (bReq == null) return;
-          // 初筛：综合分与月可调用都不低于对方，且至少一项严格更优；
+          // 初筛：综合分与 5 小时调用量都不低于对方，且至少一项严格更优；
           // 免费档调用次数按 ∞ 计；被压者无评分时视作评分维度落败。
           var scoreOk = b.overall == null || a.overall >= b.overall;
           var reqOk = aReq >= bReq;
@@ -790,10 +790,12 @@
       });
     });
 
-    // 复筛：初筛幸存者中，五轴分项 + 性价比共六维全面不高于任一幸存者时隐藏
-    // （不限同系列）。缺分一方视作该维落败；压制者自身必须六维齐全。
+    // 复筛：初筛幸存者中，五轴分项 + 5 小时调用量共六维全面不高于任一幸存者时隐藏
+    // （不限同系列）。缺分一方视作该维落败；免费调用量按 ∞ 计。
+    function requestCount(r) { return r.free ? Infinity : r.est5h; }
     function sixDimDominates(a, b) {
-      if (a.value == null) return false;
+      var aReq = requestCount(a), bReq = requestCount(b);
+      if (aReq == null) return false;
       var strict = false;
       var axes = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'];
       for (var i = 0; i < axes.length; i++) {
@@ -803,14 +805,14 @@
         if (av < bv) return false;
         if (av > bv) strict = true;
       }
-      if (b.value == null) strict = true;
-      else if (a.value < b.value) return false;
-      else if (a.value > b.value) strict = true;
+      if (bReq == null) strict = true;
+      else if (aReq < bReq) return false;
+      else if (aReq > bReq) strict = true;
       return strict;
     }
     var survivors = out.filter(function (r) { return !r.dominated; });
     survivors.forEach(function (a) {
-      if (a.dominated || a.value == null) return;
+      if (a.dominated) return;
       survivors.forEach(function (b) {
         if (a === b || b.dominated) return;
         if (sixDimDominates(a, b)) {
@@ -823,24 +825,29 @@
     // 幸存维度：对幸存集合中至少一个模型严格占优的维度——这就是它没被复筛压掉的原因
     var WIN_DIMS = [
       ['backend', '后端'], ['frontend', '前端'], ['knowledge', '知识'],
-      ['aesthetic', '审美'], ['maintain', '可维护'], ['value', '性价比']
+      ['aesthetic', '审美'], ['maintain', '可维护'], ['est5h', '5小时调用']
     ];
-    var valueMax = 0;
-    survivors.forEach(function (r) { if (r.value != null && r.value > valueMax) valueMax = r.value; });
+    var requestMax = 0;
+    survivors.forEach(function (r) {
+      var q = requestCount(r);
+      if (q != null && q > requestMax) requestMax = q;
+    });
     out.forEach(function (r) {
-      if (r.dominated) { r.winDims = {}; r.valueMax = valueMax; return; }
+      if (r.dominated) { r.winDims = {}; r.requestMax = requestMax; return; }
       var wins = {};
+      var mineReq = requestCount(r);
       survivors.forEach(function (o) {
         if (o === r || o.dominated) return;
         WIN_DIMS.forEach(function (wd) {
-          var mine = r[wd[0]], theirs = o[wd[0]];
+          var mine = wd[0] === 'est5h' ? mineReq : r[wd[0]];
+          var theirs = wd[0] === 'est5h' ? requestCount(o) : o[wd[0]];
           if (mine == null) return;
           if (theirs == null) { wins[wd[0]] = 1; return; }
           if (mine > theirs) wins[wd[0]] = 1;
         });
       });
       r.winDims = wins;
-      r.valueMax = valueMax;
+      r.requestMax = requestMax;
     });
 
     return out;
@@ -903,9 +910,9 @@
 
     var topReq = null;
     paid.forEach(function (r) {
-      if (r.monthlyRequests != null && (topReq == null || r.monthlyRequests > topReq.monthlyRequests)) topReq = r;
+      if (r.est5h != null && (topReq == null || r.est5h > topReq.est5h)) topReq = r;
     });
-    document.getElementById('kpi-req').textContent = topReq ? shortNum(topReq.monthlyRequests) : '—';
+    document.getElementById('kpi-req').textContent = topReq ? shortNum(topReq.est5h) : '—';
     document.getElementById('kpi-req-note').textContent = topReq ? topReq.name : '单模型用满额度';
 
     var best = null;
@@ -921,16 +928,16 @@
     var specs = FIVE_WEIGHTS.map(function (w) {
       return { key: w[0], label: w[1], v: r[w[0]], ref: 100 };
     });
-    // 性价比与五轴不同量纲，按幸存集合的最高性价比归一化
-    specs.push({ key: 'value', label: '性价比', v: r.value, ref: r.valueMax || 100 });
+    // 调用量与五轴不同量纲，按幸存集合最高调用量归一化；免费 ∞ 画满
+    specs.push({ key: 'est5h', label: '5小时调用', v: r.free ? Infinity : r.est5h, ref: r.requestMax || 100 });
     var parts = specs.map(function (sp) {
       var v = sp.v;
-      var pct = v == null ? 0 : Math.max(0, Math.min(100, v / sp.ref * 100));
+      var pct = v == null ? 0 : (v === Infinity ? 100 : Math.max(0, Math.min(100, v / sp.ref * 100)));
       var isWin = !!win[sp.key];
       return '<li class="axis' + (isWin ? ' is-win' : '') + '">' +
         '<span class="axis-k">' + sp.label + '</span>' +
         '<span class="axis-track"><span class="axis-fill" style="width:' + pct.toFixed(1) + '%"></span></span>' +
-        '<span class="axis-v">' + (v == null ? '—' : v.toFixed(0)) +
+        '<span class="axis-v">' + (v == null ? '—' : (v === Infinity ? '∞' : fmt(v))) +
         (isWin ? '<i class="win-badge">胜</i>' : '') + '</span>' +
         '</li>';
     }).join('');
@@ -950,7 +957,6 @@
 
     groups.push('<div class="detail-group"><h4>额度</h4>' +
       kv('月额度', dash(r.monthlyUsd == null ? null : fmtUsd(r.monthlyUsd))) +
-      kv('月可调用', r.free ? '∞' : dash(r.monthlyRequests == null ? null : fmt(Math.round(r.monthlyRequests)) + ' 次')) +
       kv('5 小时调用', r.free ? '∞' : dash(r.est5h == null ? null : fmt(r.est5h) + ' 次')) +
       kv('每次请求成本', dash(perRequest(r.perRequest))) +
       '</div>');

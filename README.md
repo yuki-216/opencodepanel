@@ -146,6 +146,18 @@ Hy4 preview 是旧预览残留，正式 Hy4 同时存在时整行移除；ModelD
 
 HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max 档，五轴 55.04），标为精确映射；Free 只是 OpenCode 的活动标识。Hy4 flash Free 同理。Kimi K2.7 Code 对应榜单 Kimi K2.8 (Coding)，也属跨版本参考。
 
+### 模型能力
+
+展开模型明细可查看实时 API 返回的 `modalities` 与 `capabilities`：
+
+- Video / Audio / Image / PDF：按输入 MIME 前缀与 `application/pdf` 判断
+- Reasoning / Tools：按 `capabilities.*.supported` 判断
+- Text：同时检查输入与输出是否包含 `text`
+- Reasoning effort：直接展示 API 返回的支持档位
+
+支持项使用荧光绿 SVG 图标与 Input/✓/Input & Output 状态，不支持项淡化；
+每组带完整 `aria-label`，SVG 本身 `aria-hidden`，不依赖颜色单独传达状态。
+
 ### 基准模型筛选
 
 每行模型名旁的「设为基准」可指定唯一基准（slug 与名称重复，已不再显式展示）（再点一次取消，或选另一行切换）：

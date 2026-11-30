@@ -8,6 +8,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 function Resolve-ZCodeConfigPath {
   param([string]$ExplicitPath)

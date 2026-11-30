@@ -2,11 +2,11 @@
 chcp 65001 >nul
 setlocal
 
-powershell.exe -NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%~dp0import-oc-go.ps1" %*
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0import-oc-go.ps1" %*
 
 if errorlevel 1 (
   echo.
-  echo å¯¼å…¥å¤±è´¥ã€‚è¯·æŸ¥çœ‹ä¸Šæ–¹é”™è¯¯ä¿¡æ¯ï¼ŒåŸé…ç½®æœªè¢«è¦†ç›–ã€‚
+  echo µ¼ÈëÊ§°Ü¡£Çë²é¿´ÉÏ·½´íÎóĞÅÏ¢£¬Ô­ÅäÖÃÎ´±»¸²¸Ç¡£
   pause
   exit /b 1
 )

@@ -228,6 +228,8 @@
     .seg button:hover { color: var(--fg); background: var(--surface-2); }
     .seg button[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
     .toolbar .spacer { flex: 1 1 auto; }
+    .cache-note { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+    .cache-note[data-state="stale"] { color: var(--warn); }
 
     .frame { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); overflow: clip; max-width: 100%; }
     .table-scroll { overflow-x: auto; overscroll-behavior-x: contain; max-width: 100%; }
@@ -590,6 +592,7 @@
         </div>
       </div>
       <div class="spacer"></div>
+      <span class="cache-note" id="cacheNote" hidden></span>
       <button type="button" class="btn btn-ghost" id="refresh">
         <svg class="icon icon--sm" aria-hidden="true"><use href="#i-refresh"/></svg>
         <span>重新拉取</span>
@@ -687,6 +690,10 @@
   var PLAN_PRICE = 10;
   var EMBEDDED = null;
   var SAVED_API_KEY = null;
+
+  // 账本缓存：首次成功拉取后整体保存，24 小时内直接渲染，不再自动请求。
+  var CACHE_KEY = 'ocg.models.cache.v1';
+  var CACHE_TTL = 24 * 60 * 60 * 1000;
 
   /* ---------- 工具 ---------- */
 
@@ -1549,6 +1556,59 @@ function hydrateSnapshot(snapshot, apiPayload) {
     latest: 'https://modeldial.com/api/v1/radar/latest.json'
   };
 
+  // 缓存只保存渲染所需的最小集合：实时模型接口原始响应 + 同源五轴 + 用量常量。
+  function readCache() {
+    try {
+      var raw = localStorage.getItem(CACHE_KEY);
+      if (!raw) return null;
+      var cache = JSON.parse(raw);
+      if (!cache || !cache.api || !cache.savedAt) return null;
+      var age = Date.now() - new Date(cache.savedAt).getTime();
+      if (!isFinite(age) || age < 0) return null;
+      cache.age = age;
+      cache.fresh = age < CACHE_TTL;
+      return cache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeCache(apiPayload, batchId) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        savedAt: new Date().toISOString(),
+        api: apiPayload,
+        fiveAxis: EMBEDDED.fiveAxis,
+        usageModel: EMBEDDED.usageModel || null,
+        builtAt: EMBEDDED.builtAt || null,
+        batchId: batchId || null
+      }));
+    } catch (_) {
+      // 存储满或被禁用时忽略，页面仍可正常使用实时数据。
+    }
+  }
+
+  function cacheLabel(cache) {
+    var diff = cache.age / 1000;
+    if (diff < 60) return '缓存 · 刚刚';
+    if (diff < 3600) return '缓存 · ' + Math.floor(diff / 60) + ' 分钟前';
+    if (diff < 86400) return '缓存 · ' + Math.floor(diff / 3600) + ' 小时前';
+    return '缓存 · ' + Math.floor(diff / 86400) + ' 天前';
+  }
+
+  function renderCacheNote(cache) {
+    var el = document.getElementById('cacheNote');
+    if (!el) return;
+    if (!cache) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    el.hidden = false;
+    el.setAttribute('data-state', cache.fresh ? 'fresh' : 'stale');
+    el.textContent = cacheLabel(cache) + (cache.fresh ? ' · 24 小时内不自动刷新' : ' · 已过期，正在更新');
+  }
+
   // 同源五轴数据：Actions 每天把评分写入 data/radar-fiveaxis.json 并提交，
   // 部署后页面用相对路径 fetch——同源请求不受 CORS 限制，也无需改 models.html。
   // file:// 打开或文件缺失时静默跳过，退回内嵌快照。
@@ -1568,8 +1628,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
       .catch(function () { return false; });
   }
 
-  function loadLive(silent) {
-    if (!silent) setStatus('loading', '正在拉取实时数据…');
+  function loadLive(force) {
+    if (force) setStatus('loading', '正在拉取实时数据…');
 
     function grab(url) {
       var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -1599,18 +1659,24 @@ function hydrateSnapshot(snapshot, apiPayload) {
       }),
       grab(LIVE.api).then(function (p) {
         apiOk = true;
+        EMBEDDED.apiPayload = p;
         hydrateSnapshot(EMBEDDED, p);
         return true;
       }).catch(function () { return null; }),
       grab(LIVE.latest).then(function (p) {
         latestOk = true;
         // 三轴榜单只影响「最近批次」的展示，不改变五轴综合分。
-        if (p && p.overallBatch) EMBEDDED.threeAxis.batchId = p.overallBatch.id || EMBEDDED.threeAxis.batchId;
+        if (p && p.overallBatch) {
+          if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
+          EMBEDDED.threeAxis.batchId = p.overallBatch.id || EMBEDDED.threeAxis.batchId;
+        }
         return true;
       }).catch(function () { return null; })
     ]).then(function () {
       if (apiOk || latestOk || fiveOk) {
         state.rows = buildRows(EMBEDDED);
+        if (apiOk) writeCache(EMBEDDED.apiPayload, EMBEDDED.threeAxis && EMBEDDED.threeAxis.batchId);
+        renderCacheNote(null);
         setSync('刚刚同步');
         render();
         var parts = [];
@@ -1712,8 +1778,16 @@ function hydrateSnapshot(snapshot, apiPayload) {
     });
 
     document.getElementById('refresh').addEventListener('click', function () {
-      loadLive(false);
+      loadLive(true);
     });
+
+    // 顶栏刷新按钮此前未绑定；手动刷新允许跳出 24 小时缓存。
+    var topRefresh = document.getElementById('refreshBtn');
+    if (topRefresh) {
+      topRefresh.addEventListener('click', function () {
+        loadLive(true);
+      });
+    }
   }
 
   /* ---------- 启动 ---------- */
@@ -1850,13 +1924,39 @@ function hydrateSnapshot(snapshot, apiPayload) {
       setStatus('offline', '内嵌数据损坏');
     }
 
+    // 优先用 24 小时内的缓存立即渲染，避免每次进入都白屏等接口。
+    var cache = readCache();
+    if (cache) {
+      try {
+        EMBEDDED.apiPayload = cache.api;
+        if (cache.fiveAxis) EMBEDDED.fiveAxis = cache.fiveAxis;
+        if (cache.usageModel) EMBEDDED.usageModel = cache.usageModel;
+        if (cache.builtAt) EMBEDDED.builtAt = cache.builtAt;
+        if (cache.batchId) {
+          if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
+          EMBEDDED.threeAxis.batchId = cache.batchId;
+        }
+        hydrateSnapshot(EMBEDDED, cache.api);
+        state.rows = buildRows(EMBEDDED);
+        setBuilt(EMBEDDED);
+        setSync(cacheLabel(cache));
+        setStatus('partial', cache.fresh ? '使用 24 小时缓存' : '缓存已过期');
+        renderCacheNote(cache);
+        render();
+        bind();
+        if (cache.fresh) return; // 有效期内不自动请求，手动刷新才更新
+      } catch (_) {
+        // 缓存结构损坏时退回内嵌快照 + 实时请求。
+      }
+    }
+
     if (!EMBEDDED.goModels || !EMBEDDED.goModels.length) {
       document.getElementById('empty').hidden = false;
       document.getElementById('empty').textContent = '正在从实时 API 读取模型清单与额度…';
       renderSummary();
       bind();
       setStatus('loading', '正在读取实时模型数据');
-      loadLive(true);
+      loadLive(false);
       return;
     }
 
@@ -1867,8 +1967,7 @@ function hydrateSnapshot(snapshot, apiPayload) {
     bind();
     setStatus('loading', '快照已就绪 · 正在检查评分与额度');
 
-    // 打开即尝试实时刷新
-    loadLive(true);
+    loadLive(false);
   }
 
   if (document.readyState === 'loading') {

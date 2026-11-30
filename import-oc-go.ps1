@@ -230,6 +230,14 @@ else {
   }
 }
 
+# 导出文件可显式携带 API Key；只有存在且非空时才覆盖，否则保留现有 Key。
+if ($export.provider.access -and $export.provider.access.apiKey) {
+  $provider.config.access = [pscustomobject]@{
+    type = 'api-key'
+    apiKey = [string]$export.provider.access.apiKey
+  }
+}
+
 if (-not $provider.config.personalModelIds) {
   $provider.config.personalModelIds = @()
 }

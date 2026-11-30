@@ -106,13 +106,15 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 ### 性价比口径
 
+页面主表按 **5 小时调用量**排序；工具栏可切换为五轴综合分或性价比：
+
 ```
-月可调用 = 每 5 小时次数 × 5
-每次请求成本 = $10 ÷ 月可调用
+5h 调用次数 = round3(20% × 月额度 ÷ 单次请求成本)
+单次请求成本 = (输入×输入价 + 缓存×缓存价 + 输出×输出价) ÷ 1M
 性价比 = 五轴综合分 × 额度归一化系数
 ```
 
-额度归一化：`(5h次数 - 当前最小值) / (当前最大值 - 当前最小值)`。调用量跨度约 460 倍，对数会压成约 2 倍；归一化完整映射到 0–1，再乘五轴综合分，避免分数差异盖过额度。
+额度归一化：`(5h次数 - 当前最小值) / (当前最大值 - 当前最小值)`。调用量跨度约 460 倍，对数会压成约 2 倍；归一化完整映射到 0–1，再乘五轴综合分，避免分数差异盖过额度。免费模型调用量按 ∞ 显示。
 
 **调用次数的官方算法（已找到并逐模型验证）**：Console 把「典型请求」token 档案
 内置在前端代码里——默认档案 `Er = {输入 800, 缓存 65000, 输出 250}`，另附 27 个模型的
@@ -122,7 +124,6 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 ```
 单次成本 = (输入×输入价 + 缓存×缓存价 + 输出×输出价) ÷ 1M
 5 小时次数 = round3(20% × 月额度 ÷ 单次成本)
-月可调用 = 5 小时次数 × 5
 ```
 
 按此复现 Console 页面：**27 个模型两档全部精确吻合**（含 3 位有效数字舍入），
@@ -132,7 +133,7 @@ node refresh-models.mjs --api-file api.json --go-file go.html \
 
 ### 模型映射审计
 
-30 个有效 Go 聊天模型（API 返回 31 个，减去废弃 hy4-preview）逐一核对 ModelDial 的 67 个模型：25 个有对应评分，5 个确实无记录
+30 个有效 Go 聊天模型（API 返回 31 个，减去废弃 hy4-preview）逐一核对 ModelDial 的 67 个模型：25 个有对应评分，6 个确实无记录
 （GLM-5.2、Hy3、Qwen3.7 Plus、Muse Spark 1.2 Contributor、Beam Free、Iceman Contributor Free）。
 匹配策略：**显式精确映射优先 → 名称规范化完全相等自动匹配 → 仍无结果才标无评分**。
 规范化会去掉括号日期（1017/0910）、Contributor/Free 包装词与空格标点，但保留版本号，避免误配。
@@ -152,8 +153,8 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 3. 点击「导出 OC Go（N）」下载 `oc-go-models.json`，其中：
    - 供应商 ID 为 `oc-go`，显示名为 `OC Go`，与 ZCode 预设供应商分开；
    - 不设置 `templateId`，避免继承 ZCode 内置模板的不可删除预设模型；
-   - 模型配置来自实时 API 的能力字段，**不包含 API Key**。
-4. 双击仓库中的 `导入-OC-Go配置.bat`，选择刚下载的 JSON。
+   - 模型配置来自实时 API 的能力字段；**默认不包含 API Key**，仅在你显式勾选「包含 API Key」时附带。
+4. 点击「下载导入工具」获取 `OC-Go-导入工具.zip`，解压后双击「导入-OC-Go配置.bat」，选择刚下载的 JSON。也可直接使用仓库根目录的 BAT。
 5. 导入器自动定位 ZCode 个人供应商配置：
    - 优先使用 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`；
    - 否则回退到 `~/.zcode/v2/provider_config.json`；
@@ -162,10 +163,18 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
    - `oc-go` 不存在 → 新建供应商；
    - `oc-go` 已存在 → 按 `modelId` 补充或更新模型，不删除未勾选模型；
    - 不修改、不迁移 `opencode-go-chat` 等既有供应商，也不改子代理配置；
-   - `oc-go` 是独立的新供应商，API Key 导入后需在 ZCode 中单独填写；
+   - `oc-go` 是独立的新供应商；是否携带 Key 由导出选项显式决定。
    - 写入前备份供应商配置，临时文件同目录原子替换；
    - 检测到导入期间配置被其他程序修改则取消写入。
 7. 重启 ZCode 或新建会话后生效。
+
+**API Key 导出**：
+
+- 默认不导出 Key，`provider.access` 不会出现在 JSON 中。
+- 只有先在配额页连接并保存 Key，导出区的复选框才可用；勾选后，本次 JSON 会从同源浏览器存储读取 Key，写入 `provider.access.apiKey`。
+- **导出的 Key 是明文**。请勿上传、分享或提交包含 Key 的 JSON；不需要时保持不勾选，导出后及时删除文件。
+- 导入时，JSON 含非空 Key 才覆盖 `oc-go` 的现有 Key；不含 Key 则保留现有 Key，不会清空。
+- 网页下载的 ZIP 只含 BAT、PowerShell 与使用说明，不含用户 Key，也不包含模型 JSON。
 
 也可在 PowerShell 中执行：
 
@@ -173,7 +182,7 @@ HungerG Free 与榜单 `qoder/hmodel` 是同一模型（mac-gateway 渠道，max
 .\导入-OC-Go配置.bat
 # 或指定文件与配置路径
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\import-oc-go.ps1 `
-  -JsonPath .\oc-go-models.json -ConfigPath "$env:USERPROFILE\.zcode2\provider_config.json"
+  -JsonPath .\oc-go-models.json -ConfigPath "$env:USERPROFILE\.zcode\v2\provider_config.json"
 ```
 
 > 导入器使用 Windows 自带的 Windows PowerShell 5.1，无需安装 Node 或 Python。
@@ -212,9 +221,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\import-oc-go.ps1 `
 - **同系列** — Go 上的模型与榜单记录版本不同（如 K2.7 Code 对 K2.8 Coding），分数仅供参考。
 - **未发布** — ModelDial 的 `hiddenModelIds` 里、榜单页不展示的配置，分数不参与最高分统计，排序时始终沉底。
 - **全面落败（默认隐藏，两轮筛选）** —
-    1. **初筛（同系列双维）**：去掉版本号与档位后缀后前缀相同的模型里，存在综合分与月可调用均不低于对方且至少一项严格更优者时，被压制者隐藏（评分缺失视作该维落败；免费档按 ∞ 计，如 Hy3 被免费的 Hy4 flash Free 压制）；
+    1. **初筛（同系列双维）**：去掉版本号与档位后缀后前缀相同的模型里，存在综合分与 5 小时调用量均不低于对方且至少一项严格更优者时，被压制者隐藏（评分缺失视作该维落败；免费档按 ∞ 计，如 Hy3 被免费的 Hy4 flash Free 压制）；
     2. **复筛（全库六维）**：初筛幸存者里，五轴分项（后端/前端/知识/审美/可维护）+ 5 小时调用量共六维全面不高于任一幸存者且至少一项严格更优时，也隐藏（不限同系列，如 Step 5 Preview 被 Kimi K3.1 Pro 压制）。
-    两轮之后留下的模型构成六维帕累托前沿——每个对其他 11 个都至少有一维胜出。工具栏「同系列」可切换全部显示。
+    两轮之后留下的模型构成六维帕累托前沿——每个对其他模型至少有一维胜出。工具栏「同系列」可切换全部显示。
 
 ### 许可
 
@@ -230,6 +239,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\import-oc-go.ps1 `
   - 如果 Console 支持多 key，给面板单独建一个，方便随时吊销；
   - 共用设备上取消「记住」，用完点右上角菜单 →「断开并清除 key」。
 - 本地历史 `ocg.history` 最多 90 个点（3 窗口 × 30），只含节点时间与百分比，不含 key；清掉用浏览器站点数据（或删除该键）。
+- 模型账本默认不会读取 Key 用于导出；只有用户主动勾选「包含 API Key」时才读取同源已保存 Key 并生成明文 JSON。导出的文件不属于安全存储，请自行妥善保管。
 - 如果不想让 key 进浏览器：需要一个本地 bridge（本机 Node 进程读取 `~/.zcode/v2/provider_config.json` 并代理 usage 接口），本版本未包含。
 
 ## 文件

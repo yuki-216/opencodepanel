@@ -41,6 +41,10 @@ function Select-JsonFile {
 function ConvertTo-Hashtable {
   param([object]$Value)
 
+  # 字符串也有 Length 属性，绝不能当作 PSCustomObject 递归转换。
+  if ($Value -is [string] -or $Value -is [ValueType]) {
+    return $Value
+  }
   if ($null -eq $Value) {
     return $null
   }
@@ -59,7 +63,12 @@ function ConvertTo-Hashtable {
     return $result
   }
   if ($Value -is [array]) {
-    return @($Value | ForEach-Object { ConvertTo-Hashtable -Value $_ })
+    # 用 List[object] 保留单元素数组，避免 PowerShell 自动拆包成字符串。
+    $items = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($item in $Value) {
+      [void]$items.Add((ConvertTo-Hashtable -Value $item))
+    }
+    return ,$items.ToArray()
   }
   return $Value
 }

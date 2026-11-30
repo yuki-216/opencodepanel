@@ -966,45 +966,27 @@
       r.requestMax = requestMax;
     });
 
-    // 五轴单项全表冠军：基准筛选下豁免，不受当前搜索/筛选影响。
-    // 每轴只有一个豁免名额；并列最高时先比五轴综合分，再比 5 小时调用量。
+    // 五轴单项冠军：并列最高者都算冠军；基准模式下这些模型豁免。
+    // 仍按全表（含被筛掉的模型）取最高分，保持「全表最高」的原口径。
     var axisKeys = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'];
     out.forEach(function (r) {
       r.championAxes = {};
       r.axisChampion = false;
     });
     axisKeys.forEach(function (key) {
-      var best = null;
+      var max = null;
       out.forEach(function (r) {
         var value = r[key];
         if (value == null || !isFinite(value)) return;
-        if (!best || value > best[key]) {
-          best = r;
-          return;
-        }
-        if (value !== best[key]) return;
-        // 并列最高：综合分优先；仍并列则调用量优先（免费按 ∞）。
-        var mineOverall = r.overall != null ? r.overall : -Infinity;
-        var bestOverall = best.overall != null ? best.overall : -Infinity;
-        if (mineOverall !== bestOverall) {
-          if (mineOverall > bestOverall) best = r;
-          return;
-        }
-        var mineReq = requestCount(r);
-        var bestReq = requestCount(best);
-        mineReq = mineReq == null ? -Infinity : mineReq;
-        bestReq = bestReq == null ? -Infinity : bestReq;
-        if (mineReq !== bestReq) {
-          if (mineReq > bestReq) best = r;
-          return;
-        }
-        // 完全并列时保持榜单顺序稳定，未发布配置不抢正式名额。
-        if (best.unpublished && !r.unpublished) best = r;
+        if (max == null || value > max) max = value;
       });
-      if (best) {
-        best.championAxes[key] = true;
-        best.axisChampion = true;
-      }
+      if (max == null) return;
+      out.forEach(function (r) {
+        if (r[key] != null && r[key] === max) {
+          r.championAxes[key] = true;
+          r.axisChampion = true;
+        }
+      });
     });
 
     return out;
@@ -1018,14 +1000,19 @@
     var rows = state.rows.filter(function (r) {
       r.baselineDominated = false;
       if (baseline && r.overall == null) return false;
-      if (state.hideDominated && baseline && r !== baseline && !r.axisChampion) {
+      // 基准只在通过同系列初筛与六维复筛的幸存者里比较；
+      // 已被全面压制的模型不参与基准判定。
+      if (baseline && r !== baseline && !r.dominated && !r.axisChampion) {
         var baseReq = baseline.free ? Infinity : baseline.est5h;
         var req = r.free ? Infinity : r.est5h;
         var scoreLost = r.overall == null || (baseline.overall != null && r.overall <= baseline.overall);
         var reqLost = req != null && baseReq != null && req <= baseReq;
         r.baselineDominated = scoreLost && reqLost;
       }
-      if (state.hideDominated && (baseline ? r.baselineDominated : r.dominated)) return false;
+      if (state.hideDominated) {
+        if (r !== baseline && r.dominated) return false;
+        if (baseline && r.baselineDominated) return false;
+      }
       if (state.filter === 'scored' && (r.overall == null || r.unpublished)) return false;
       if (q && r.name.toLowerCase().indexOf(q) === -1 && r.slug.toLowerCase().indexOf(q) === -1) return false;
       return true;
@@ -1194,10 +1181,11 @@
     if (state.baseline && r.baselineDominated) {
       var base = state.rows.find(function (x) { return x.slug === state.baseline; });
       flags.push('相对基准 ' + (base ? base.name : '') + '，综合分与调用量均不占优，默认隐藏');
-    } else if (!state.baseline && r.dominated) {
+    }
+    if (r.dominated) {
       flags.push('被 ' + r.dominatedBy + ' 全面压制，默认隐藏');
     }
-    if (state.baseline && r.axisChampion) flags.push('五轴单项为全表最高，独占该轴唯一豁免名额');
+    if (state.baseline && r.axisChampion) flags.push('五轴单项并列最高，豁免基准筛选');
     if (r.conflict) {
       flags.push('Console 页面仍显示 ' + fmtUsd(r.monthlyUsdHtml) + '，实时 API 为 ' + fmtUsd(r.monthlyUsdApi) + '，此处采用实时 API 值');
     }
@@ -1223,7 +1211,7 @@
     if (r.confidence === 'none') tags.push('<span class="tag tag--none">无评分</span>');
     if (r.unpublished) tags.push('<span class="tag tag--unpub">未发布</span>');
     if (state.baseline && r.baselineDominated) tags.push('<span class="tag tag--dom">低于基准</span>');
-    else if (!state.baseline && r.dominated) tags.push('<span class="tag tag--dom">全面落败</span>');
+    if (r.dominated) tags.push('<span class="tag tag--dom">全面落败</span>');
     if (r.axisChampion && r.overall != null) tags.push('<span class="tag tag--champ">单项冠军</span>');
     if (r.free) tags.push('<span class="tag tag--free">免费</span>');
     if (r.conflict) tags.push('<span class="tag tag--conflict">额度冲突</span>');
@@ -1407,20 +1395,34 @@
     var note = document.getElementById('domNote');
     if (!note) return;
     var base = state.baseline ? state.rows.find(function (r) { return r.slug === state.baseline; }) : null;
-    var hidden = state.rows.filter(function (r) {
-      if (!state.hideDominated) return false;
-      return base ? r.baselineDominated : r.dominated;
+    if (!state.hideDominated) { note.hidden = true; return; }
+
+    // 两轮筛选压掉的模型 + 基准模式下相对基准落败的幸存者，分别计数。
+    // 落败计数含无评分模型；幸存者与基准比较只统计有评分、且通过两轮筛选的模型。
+    var dominated = state.rows.filter(function (r) {
+      return r !== base && r.dominated;
     });
-    if (state.hideDominated && hidden.length) {
+    var survivorCount = state.rows.filter(function (r) {
+      return r.overall != null && !r.dominated;
+    }).length;
+    if (base) survivorCount = Math.max(0, survivorCount - 1);
+    var baselineLost = base ? state.rows.filter(function (r) {
+      return r !== base && r.overall != null && !r.dominated && r.baselineDominated;
+    }) : [];
+    var hiddenCount = dominated.length + baselineLost.length;
+
+    if (hiddenCount) {
       note.hidden = false;
       note.innerHTML = base
-        ? '基准 ' + esc(base.name) + '：已隐藏 ' + hidden.length + ' 个综合分与调用量均不占优的模型；五轴单项冠军豁免'
-        : '已隐藏 ' + hidden.length + ' 个全面落败模型（切换「全部显示」可查看）';
-    } else if (state.hideDominated && base) {
-      note.hidden = false;
-      note.innerHTML = '基准 ' + esc(base.name) + '：没有需要隐藏的模型';
+        ? '基准 ' + esc(base.name) + '：在同系列与六维筛选后的 ' + survivorCount +
+          ' 个幸存模型中隐藏了 ' + baselineLost.length + ' 个综合分与调用量均不占优的模型（另有 ' + dominated.length +
+          ' 个全面落败）；五轴单项冠军豁免'
+        : '已隐藏 ' + dominated.length + ' 个全面落败模型（切换「全部显示」可查看）';
     } else {
-      note.hidden = true;
+      note.hidden = false;
+      note.innerHTML = base
+        ? '基准 ' + esc(base.name) + '：幸存模型中没有需要隐藏的模型'
+        : '没有需要隐藏的全面落败模型';
     }
   }
 

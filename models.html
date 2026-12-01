@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' https://opencode.ai https://modeldial.com; img-src data:; base-uri 'none'; form-action 'none'"">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' https://opencode.ai https://modeldial.com https://*.workers.dev; img-src data:; base-uri 'none'; form-action 'none'"">
 <title>OCG · 模型账本</title>
 <style>
 
@@ -1563,6 +1563,64 @@ function hydrateSnapshot(snapshot, apiPayload) {
     latest: 'https://modeldial.com/api/v1/radar/latest.json'
   };
 
+  // ModelDial 的 overview.json 没有 CORS 头，浏览器无法直读。
+  // 部署 cloudflare/overview-proxy.js 后把地址填到这里（留空则关闭该通道）。
+  // 例：https://ocg-overview.<your-subdomain>.workers.dev
+  var FIVE_AXIS_PROXY = '';
+
+  // 代理返回的裁剪格式：{ batch, publishedAt, names, hidden, entries:[{m,c,n,r,b,f,k,a,t,o}] }
+  function fromProxyFormat(p) {
+    if (!p || !Array.isArray(p.entries) || !p.entries.length) return null;
+    var byModel = {};
+    p.entries.forEach(function (e) {
+      if (!e || !e.m) return;
+      (byModel[e.m] = byModel[e.m] || []).push({
+        cid: e.c,
+        conn: e.n,
+        effort: e.r,
+        backend: e.b,
+        frontend: e.f,
+        knowledge: e.k,
+        aesthetic: e.a,
+        maintain: e.t,
+        overall: e.o
+      });
+    });
+    Object.keys(byModel).forEach(function (id) {
+      byModel[id].sort(function (x, y) { return (y.overall == null ? -1 : y.overall) - (x.overall == null ? -1 : x.overall); });
+    });
+    return {
+      batchId: p.batch || null,
+      publishedAt: p.publishedAt || null,
+      names: p.names || {},
+      hiddenModelIds: p.hidden || [],
+      byModel: byModel
+    };
+  }
+
+  // 只在批次号变化时才请求代理：先用有 CORS 的 latest.json 判断，避免每次打开都传 2MB。
+  function loadFiveAxisViaProxy(expectedBatch) {
+    if (!FIVE_AXIS_PROXY) return Promise.resolve(false);
+    var url = FIVE_AXIS_PROXY + (FIVE_AXIS_PROXY.indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now();
+    return fetch(url, { headers: { accept: 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (p) {
+        var five = fromProxyFormat(p);
+        if (!five) return false;
+        // latest.json 已知批次时，只接受更新的批次，避免回退。
+        if (expectedBatch && five.batchId && five.batchId !== expectedBatch) {
+          if (EMBEDDED.fiveAxis && EMBEDDED.fiveAxis.batchId === expectedBatch) return false;
+        }
+        EMBEDDED.fiveAxis = five;
+        if (five.publishedAt) EMBEDDED.builtAt = five.publishedAt;
+        return true;
+      })
+      .catch(function () { return false; });
+  }
+
   // 缓存只保存渲染所需的最小集合：实时模型接口原始响应 + 同源五轴 + 用量常量。
   function readCache() {
     try {
@@ -1662,6 +1720,17 @@ function hydrateSnapshot(snapshot, apiPayload) {
     var fiveOk = false;
     var latestBatchId = null;
 
+    // 先拉 latest.json 拿权威批次号，再决定是否需要走代理补五轴。
+    var latestTask = grab(LIVE.latest).then(function (p) {
+      latestOk = true;
+      if (p && p.overallBatch) {
+        if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
+        EMBEDDED.threeAxis.batchId = p.overallBatch.id || EMBEDDED.threeAxis.batchId;
+        latestBatchId = p.overallBatch.id || null;
+      }
+      return true;
+    }).catch(function () { return null; });
+
     Promise.all([
       loadSameOrigin().then(function (ok) {
         fiveOk = ok;
@@ -1673,25 +1742,27 @@ function hydrateSnapshot(snapshot, apiPayload) {
         hydrateSnapshot(EMBEDDED, p);
         return true;
       }).catch(function () { return null; }),
-      grab(LIVE.latest).then(function (p) {
-        latestOk = true;
-        // 三轴榜单只影响「最近批次」的展示，不改变五轴综合分。
-        if (p && p.overallBatch) {
-          if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
-          EMBEDDED.threeAxis.batchId = p.overallBatch.id || EMBEDDED.threeAxis.batchId;
-          latestBatchId = p.overallBatch.id || null;
-        }
-        return true;
-      }).catch(function () { return null; })
+      latestTask
     ]).then(function () {
+      // 同源快照落后于 ModelDial 最新批次时，用 Worker 代理补一次（截断为几十 KB）。
+      var currentBatch = EMBEDDED.fiveAxis && EMBEDDED.fiveAxis.batchId;
+      if (FIVE_AXIS_PROXY && latestBatchId && currentBatch !== latestBatchId) {
+        return loadFiveAxisViaProxy(latestBatchId).then(function (ok) {
+          if (ok) {
+            fiveOk = true;
+            state.rows = buildRows(EMBEDDED);
+            setSync('评分已通过代理更新');
+          }
+        });
+      }
+      return null;
+    }).then(function () {
       if (apiOk || latestOk || fiveOk) {
         state.rows = buildRows(EMBEDDED);
         if (apiOk) writeCache(EMBEDDED.apiPayload, EMBEDDED.threeAxis && EMBEDDED.threeAxis.batchId);
         renderCacheNote(null);
-        setSync('刚刚同步');
         render();
-        // 五轴评分只能来自每日快照；若 ModelDial 已发布新批次而快照还没跟上，
-        // 必须明确提示，避免用户误以为「重新拉取」能拿到新评分。
+        // 五轴评分只能来自每日快照或代理；若仍落后于最新批次，明确提示。
         var fiveBatch = EMBEDDED.fiveAxis && EMBEDDED.fiveAxis.batchId;
         var scoreStale = !!(fiveBatch && latestBatchId && fiveBatch !== latestBatchId);
         var parts = [];

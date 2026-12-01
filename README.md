@@ -241,6 +241,49 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\import-oc-go.ps1 `
 
 五轴评分来自 [ModelDial Radar](https://modeldial.com/radar)，采用 CC BY 4.0 许可，本页已二次加工并在页脚署名。
 
+## Cloudflare Worker 代理（可选）
+
+`overview.json` 无 CORS 头，浏览器不能直读。`cloudflare/overview-proxy.js` 是一个
+Workers 代理：在边缘抓取、裁剪到约 24 KB、加 CORS 头返回。
+
+### 为什么只解析子块
+
+完整文件约 1.9 MB，其中 `evidence`、`subaxes`、`metrics`、`productEvaluations`
+占绝大部分。Worker 免费版 CPU 上限 10 ms：
+
+| 做法 | 实测 CPU |
+|---|---|
+| 完整 `JSON.parse` | 17.5 ms ❌ |
+| 只扫出 `"snapshot":{...}` 再解析（80 KB） | 4.2 ms ✅ |
+
+代理输出 17–24 KB，比原始 247 KB（gzip）缩小约 85 倍。结构变化时自动退化为原样透传。
+
+### 部署
+
+1. Cloudflare Dashboard → **Workers & Pages** → **Create**
+2. 选 **Start with Hello World!**
+3. 粘贴 `cloudflare/overview-proxy.js` 全文 → **Deploy**
+4. 得到 `https://<name>.<subdomain>.workers.dev`
+
+### 接入页面
+
+把地址填进 `models.html` 的 `FIVE_AXIS_PROXY`：
+
+```js
+var FIVE_AXIS_PROXY = 'https://ocg-overview.your-subdomain.workers.dev';
+```
+
+留空则关闭该通道，页面继续用同源快照。开启后逻辑是：
+
+1. 直连 `latest.json`（有 CORS）拿权威批次号；
+2. 与本地快照的批次号比对；
+3. **只有批次不同时**才请求代理，避免每次打开都传大数据；
+4. 代理失败则静默回退到同源快照。
+
+免费额度：100,000 请求/天、10 ms CPU、无需信用卡。`caches.default` 额外缓存 30 分钟。
+
+> `workers.dev` 在中国大陆的可达性不稳定，部署后请实测。
+
 ## 安全说明
 
 - 页面无后端、无 analytics、无第三方脚本或 CDN；CSP 只允许连接 `https://opencode.ai`。

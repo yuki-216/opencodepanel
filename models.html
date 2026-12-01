@@ -1566,7 +1566,7 @@ function hydrateSnapshot(snapshot, apiPayload) {
   // ModelDial 的 overview.json 没有 CORS 头，浏览器无法直读。
   // 部署 cloudflare/overview-proxy.js 后把地址填到这里（留空则关闭该通道）。
   // 例：https://ocg-overview.<your-subdomain>.workers.dev
-  var FIVE_AXIS_PROXY = '';
+  var FIVE_AXIS_PROXY = 'https://mute-wildflower-109c.1610241445.workers.dev';
 
   // 代理返回的裁剪格式：{ batch, publishedAt, names, hidden, entries:[{m,c,n,r,b,f,k,a,t,o}] }
   function fromProxyFormat(p) {
@@ -1754,6 +1754,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
       if (apiOk || latestOk || fiveOk) {
         state.rows = buildRows(EMBEDDED);
         writeCache(EMBEDDED.apiPayload);
+        // 刚写入的缓存即当前数据，时间标签必须同步更新，否则会停留在旧值。
+        setSync(apiOk ? '刚刚同步' : syncLabel(EMBEDDED));
         renderCacheNote(null);
         render();
         var parts = [];

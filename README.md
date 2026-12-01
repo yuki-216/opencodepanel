@@ -72,52 +72,51 @@
 | 五轴评分 | `modeldial.com/data/overview.json` | ❌ 无 CORS，脚本抓 |
 | Console 值对账基准 | `opencode.ai/console/go` | ❌ 无 CORS，脚本抓 |
 
-页面打开时按以下顺序取数：
+页面只保留浏览器拿不到的数据，其余全部实时获取：
 
-1. **本地缓存（24 小时）**：首次成功拉取后，模型接口响应与五轴快照一起写入
-   `localStorage['ocg.models.cache.v3']`。24 小时内再次打开直接渲染缓存，**不发任何网络请求**，
-   工具栏显示「缓存 · N 分钟前 · 24 小时内不自动刷新」；
-2. **实时 API**（有 CORS）：缓存缺失或过期时拉取模型清单、月度额度、单价、三轴批次；
-3. **官方算法现场计算**：调用次数 = 工作负载档案（随快照更新）× 实时额度与单价；
-4. **同源文件** `data/radar-fiveaxis.json`（Actions 每天随页面一起提交）：五轴评分与
-   工作负载常量，页面用相对路径 fetch——同源请求不受 CORS 限制，数据 ≤24h 新鲜；
-5. **内嵌快照**：`file://` 打开或文件缺失时的兜底，接口全部不可达时显示「离线快照」。
+1. **本地缓存（24 小时）**：首次成功拉取后，模型接口响应与五轴评分一起写入
+   `localStorage['ocg.models.cache.v3']`。24 小时内再次打开直接渲染缓存，**不发任何网络请求**；
+2. **五轴评分**：由 Cloudflare Worker 代理实时提供（见下节），代理裁剪到约 24 KB；
+3. **额度与单价**：`opencode.ai/inference/go/v1/models` 有 CORS，直接拉取；
+4. **调用次数**：用内嵌的 Console 用量档案现场计算（该档案浏览器抓不到，见下文）；
+5. **模型映射**：`match` 表内嵌在页面里，是纯人工维护的对应关系。
+
+**手动更新**：工具栏「立即更新」是唯一刷新入口，跳过缓存重新拉取全部数据。
 
 **缓存失效规则**：缓存记录页面快照的 `builtAt` 作为版本号，页面重新部署后旧缓存自动作废；
-缓存损坏、写入失败或缺少五轴数据时自动退回实时请求，页面不会卡住。
+缓存损坏、写入失败或缺少五轴数据时自动重新联网。
 
-**手动更新**：工具栏的「立即更新」是页面唯一的刷新入口，会**跳过缓存**重新拉取全部数据。
-配置了 Cloudflare 代理时，同一次点击还会向代理请求最新的五轴评分，不受每日快照节奏限制。
+### 页面内嵌的两块数据
 
-> 顶栏原有的刷新图标已移除——它与「立即更新」行为完全一致，属于重复入口。
-> 菜单里的「重建每日快照（Actions）」不是刷新页面，而是触发 GitHub Actions
-> 重建同源快照文件，供未配置代理时使用。
+`models.html` 里保留了一个约 3.4 KB 的 JSON 块，只含浏览器拿不到的内容：
 
-> 没有配置代理时，五轴评分只能来自 Actions 每日提交的同源快照；此时点「立即更新」
-> 能刷新额度与单价，但评分仍会停留在当天的快照版本。需要立刻更新评分请部署代理，
-> 或用右上角菜单的「手动刷新榜单快照」触发 workflow。
+- **`usageModel`** —— Console 前端硬编码的「典型请求档案」：
+  默认 `{input: 800, cached: 65000, output: 250}`，另附 28 个模型的覆盖值。
+  API 只给月额度和 token 单价，**没有调用次数**，必须靠这份档案换算：
+  `单次成本 = (input×输入价 + cached×缓存价 + output×输出价) ÷ 1M`，
+  `5h 次数 = round3(20% × 月额度 ÷ 单次成本)`。Console 页面无 CORS，只能由 Actions 抓取。
+- **`match`** —— Go slug 到 ModelDial model_id 的人工对应表，附带 `exact` / `family` / `none`
+  置信度。命名差异很大（如 `hungerg-free` 对应 `qoder/hmodel`），无法自动匹配。
 
-其中五轴评分无法从 modeldial 直接获取（`overview.json` 无 CORS，公开代理在其
-1.6MB/12s 首字节的响应上全部超时），同源文件是静态部署下的解法；若官方日后为
-`overview.json` 开放 CORS，页面加一条 fetch 即可直连。
+### 刷新映射与用量常量
 
-### 刷新快照
-
-已配置 GitHub Actions 每天自动刷新（`.github/workflows/refresh-models.yml`，UTC 2:30）：抓取 → 快照有变化才提交 → push 自动触发 Pages 重新部署，线上数据延迟最多 24 小时。GITHUB_TOKEN 的提交不会触发其他 Action（防循环），但 Pages 的分支部署正常工作。Actions 页面也有手动触发按钮（workflow_dispatch）。
+五轴评分已改由代理实时提供，页面里只剩两块需要定期更新的静态数据：`match` 映射表和
+`usageModel` 用量档案。它们由 GitHub Actions 每天刷新
+（`.github/workflows/refresh-models.yml`，UTC 2:30），有变化才提交并触发 Pages 重新部署。
+GITHUB_TOKEN 的提交不会触发其他 Action（防循环），但 Pages 的分支部署正常工作。
 
 本地手动刷新：
 
 ```bash
-node refresh-models.mjs            # 抓线上并写回 models.html
-node refresh-models.mjs --out d.json   # 只导出 JSON
+node refresh-models.mjs              # 抓线上并写回 models.html
+node refresh-models.mjs --out d.json # 只导出 JSON 检查
 ```
 
-模型或价格变动后重跑一次即可，无需构建。也支持离线重建：
+脚本会抓 ModelDial 的 `overview.json` 做映射健康检查（任何 `exact` 映射失效就中止），
+再抓 Console 页面提取用量档案。**Console 构建产物会不定期改变量名**，提取逻辑按数据结构
+识别而非变量名；数字可能写成 `65e3`，解析前会展开科学计数法。
 
-```bash
-node refresh-models.mjs --api-file api.json --go-file go.html \
-  --radar-file radar.json --latest-file latest.json
-```
+模型改名或新增时，先改 `MATCH` 表再运行脚本；映射失效会让工作流失败，而不是静默写入坏数据。
 
 > GitHub 会在仓库 60 天无活动后停用 schedule；机器人提交本身算活动，正常不会触发停用。
 
@@ -280,11 +279,12 @@ Workers 代理：在边缘抓取、裁剪到约 24 KB、加 CORS 头返回。
 var FIVE_AXIS_PROXY = 'https://ocg-overview.your-subdomain.workers.dev';
 ```
 
-留空则关闭该通道，页面继续用同源快照。开启后的行为：
+**这个地址是五轴评分的唯一来源，留空则页面无法显示评分。**
 
-- **自动打开**：不调用代理，直接渲染 24 小时缓存或同源快照；
-- **点「立即更新」**：额外请求一次代理，拿到最新五轴并写入缓存；
-- **代理失败**：静默回退到同源快照，不影响页面可用性。
+- **首次打开或缓存过期**：请求代理，拿到评分后写入 24 小时缓存；
+- **24 小时内再次打开**：直接用缓存，不请求代理；
+- **点「立即更新」**：跳过缓存，重新请求代理；
+- **代理失败**：页面仍显示额度与单价，但评分列留空并提示不可用。
 
 免费额度：100,000 请求/天、10 ms CPU、无需信用卡。`caches.default` 额外缓存 30 分钟。
 
@@ -306,8 +306,9 @@ var FIVE_AXIS_PROXY = 'https://ocg-overview.your-subdomain.workers.dev';
 ## 文件
 
 - `index.html` — 配额总览（HTML/CSS/JS 内联，单文件）。
-- `models.html` — 模型账本（HTML/CSS/JS + 内嵌快照数据，单文件）。
-- `refresh-models.mjs` — 重建快照：注入 `models.html` + 写出 `data/radar-fiveaxis.json`（Actions 与本地共用）。
+- `models.html` — 模型账本（HTML/CSS/JS + 3.4 KB 映射与用量常量，单文件）。
+- `refresh-models.mjs` — 重建映射与用量常量：抓 ModelDial 做映射健康检查，抓 Console 提取用量档案，注入 `models.html`。
+- `cloudflare/overview-proxy.js` — 五轴评分代理（Workers 免费版，裁剪到约 24 KB）。
 - `导入-OC-Go配置.bat` / `import-oc-go.ps1` — Windows 双击导入器，自动创建或补充 `OC Go` 供应商。
 - `.github/workflows/refresh-models.yml` — 每天自动刷新快照的工作流。
 - `README.md` — 本文件。

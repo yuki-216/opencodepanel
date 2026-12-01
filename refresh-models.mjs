@@ -15,7 +15,7 @@
  *   node refresh-models.mjs --radar-file overview.json --go-file console-go.html
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -143,15 +143,51 @@ async function extractUsageModel(consoleHtml) {
     } catch {
       continue;
     }
-    // 新版：Dr 默认、Or 覆盖；旧版：Er 默认、Dr 覆盖。
-    let pair = js.match(/Dr=(\{[^}]*\}),Or=(\{.*?\}),[A-Za-z_$][A-Za-z0-9_$]*=/s);
-    if (!pair) pair = js.match(/Er=(\{[^}]*\}),Dr=(\{.*?\}),Or=/s);
-    if (pair) {
-      const parse = (text) => JSON.parse(text.replace(/([{,])([A-Za-z0-9_$-]+):/g, '$1"$2":'));
-      out.default = parse(pair[1]);
-      out.overrides = parse(pair[2]);
-      out.source = path;
+    // 变量名在每次构建中都会变（曾出现 Er/Dr、Dr/Or、kr/Ar），因此按结构识别：
+    // 默认档案形如 {input:800,cached:65e3,output:250}，覆盖表是键为模型名的对象。
+    // 数字可能写成 65e3，解析前先展开科学计数法。
+    const expand = (text) => text.replace(/(\d)e(\d)/g, '$1e$2');
+    const parse = (text) => JSON.parse(
+      expand(text).replace(/([{,])([A-Za-z0-9_$-]+):/g, '$1"$2":')
+    );
+    const sliceObject = (text, from) => {
+      const begin = text.indexOf('{', from);
+      if (begin < 0) return null;
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      for (let i = begin; i < text.length; i++) {
+        const ch = text[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) return text.slice(begin, i + 1);
+        }
+      }
+      return null;
+    };
+
+    const defMatch = js.match(/\{input:\d+,cached:\d+e?\d*,output:\d+\}/);
+    // 键可能带引号（"grok-4.7"）也可能不带（hy3），两种都要匹配。
+    const overStart = js.search(/\{(?:"[^"]+"|[A-Za-z0-9_$.-]+):\{input:[^}]*\},(?:"[^"]+"|[A-Za-z0-9_$.-]+):\{input:/);
+    const overRaw = overStart >= 0 ? sliceObject(js, overStart) : null;
+    if (defMatch && overRaw) {
+      try {
+        out.default = parse(defMatch[0]);
+        out.overrides = parse(overRaw);
+        out.source = path;
+      } catch (err) {
+        console.warn(`用量常量解析失败：${err.message}`);
+      }
     }
+
     const limit = js.match(/product:\`go\`[\s\S]{0,400}?fiveHoursFromFirstUseMicroCents:(\d+)n[\s\S]{0,200}?paidPeriodMicroCents:(\d+)n/);
     if (limit) {
       out.fiveHourShare = Number(limit[1]) / Number(limit[2]);
@@ -194,24 +230,15 @@ async function main() {
   if (missingExact.length) throw new Error(`显式精确映射失效：${missingExact.join(', ')}`);
   console.log(`映射健康检查通过：${five.hiddenModelIds.length} 个未发布配置已排除`);
 
+  // 页面只保留浏览器拿不到的数据：手工映射、备注、Console 用量常量。
+  // 五轴评分改由 Cloudflare Worker 代理实时提供，不再写入页面或同源文件。
   const data = {
-    schema: 2,
+    schema: 3,
     builtAt: new Date().toISOString(),
-    sources: {
-      overview: { url: URLS.overview, cors: false },
-      consoleChunks: { url: URLS.consoleGo, note: '仅提取公开前端中的用量常量，不读取额度表' },
-      license: {
-        name: 'CC BY 4.0',
-        url: 'https://creativecommons.org/licenses/by/4.0/',
-        attribution: 'ModelDial Radar',
-        attributionUrl: 'https://modeldial.com/radar',
-      },
-    },
     match: MATCH,
     notes: NOTE,
     retiredAliases: RETIRED_ALIASES,
     usageModel,
-    fiveAxis: five,
   };
   const payload = JSON.stringify(data);
 
@@ -224,15 +251,9 @@ async function main() {
   let html = await readFile(htmlPath, 'utf8');
   const re = /(<script id="ledger-data" type="application\/json">)[\s\S]*?(<\/script>)/;
   if (!re.test(html)) throw new Error(`${htmlPath} 中找不到 ledger-data 区块`);
-  html = html.replace(re, `$1${payload.replace(/<\/script/gi, '<\\/script')}$2`);
+  html = html.replace(re, `$1${payload.replace(/<\/script/gi, '<\/script')}$2`);
   await writeFile(htmlPath, html, 'utf8');
-  console.log(`已注入 ${htmlPath}（${(payload.length / 1024).toFixed(0)} KB）`);
-
-  const dataDir = join(dirname(htmlPath), 'data');
-  await mkdir(dataDir, { recursive: true });
-  const dataPath = join(dataDir, 'radar-fiveaxis.json');
-  await writeFile(dataPath, payload, 'utf8');
-  console.log(`已写出 ${dataPath}（${(payload.length / 1024).toFixed(0)} KB）`);
+  console.log(`已注入 ${htmlPath}（${(payload.length / 1024).toFixed(1)} KB）`);
 }
 
 main().catch((error) => {

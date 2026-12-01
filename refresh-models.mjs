@@ -40,6 +40,8 @@ const MATCH = {
   'gpt-5.6-luna': ['gpt-5.6-luna', 'exact'],
   'glm-5.3': ['glm-5.3', 'exact'],
   hy4: ['hy4-dev', 'exact'],
+  'hy4-flash': ['hy4-flash-dev', 'exact'],
+  'step-5': ['step-5-preview', 'exact'],
   'minimax-m3': ['MiniMax-M3', 'exact'],
   'mimo-v2.6-pro': ['mimo-v2.6-pro', 'exact'],
   'claude-haiku-5-5': ['anthropic/haiku-5.5', 'exact'],

@@ -510,9 +510,6 @@
       <div class="topbar-right">
         <span class="conn" id="connState"><span class="dot"></span><span id="connLabel">读取快照</span></span>
         <span class="sync" id="lastSync">—</span>
-        <button class="icon-btn" id="refreshBtn" type="button" aria-label="重新拉取" title="重新拉取实时数据">
-          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
-        </button>
         <details class="menu" id="menu">
           <summary class="icon-btn" aria-label="更多操作" title="更多操作">
             <svg class="icon" aria-hidden="true"><use href="#i-dots"/></svg>
@@ -526,7 +523,7 @@
             </a>
             <div class="menu-sep"></div>
             <a href="https://github.com/yuki-216/opencodepanel/actions/workflows/refresh-models.yml" target="_blank" rel="noreferrer">
-              <span>手动刷新榜单快照</span><svg class="icon icon--sm" aria-hidden="true"><use href="#i-external"/></svg>
+              <span>重建每日快照（Actions）</span><svg class="icon icon--sm" aria-hidden="true"><use href="#i-external"/></svg>
             </a>
             <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">
               <span>数据许可 CC BY 4.0</span><svg class="icon icon--sm" aria-hidden="true"><use href="#i-external"/></svg>
@@ -1860,13 +1857,6 @@ function hydrateSnapshot(snapshot, apiPayload) {
       loadLive(true);
     });
 
-    // 顶栏刷新按钮此前未绑定；手动刷新允许跳出 24 小时缓存。
-    var topRefresh = document.getElementById('refreshBtn');
-    if (topRefresh) {
-      topRefresh.addEventListener('click', function () {
-        loadLive(true);
-      });
-    }
   }
 
   /* ---------- 启动 ---------- */

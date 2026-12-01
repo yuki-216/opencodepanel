@@ -598,7 +598,7 @@
       <span class="cache-note" id="cacheNote" hidden></span>
       <button type="button" class="btn btn-ghost" id="refresh">
         <svg class="icon icon--sm" aria-hidden="true"><use href="#i-refresh"/></svg>
-        <span>重新拉取</span>
+        <span>立即更新</span>
       </button>
       <button type="button" class="btn btn-ghost" id="download-importer">
         <svg class="icon icon--sm" aria-hidden="true"><use href="#i-doc"/></svg>
@@ -696,7 +696,7 @@
 
   // 只缓存实时模型接口（额度/单价/能力）。五轴评分随页面 HTML 发布，
   // 不能冻结在本地缓存里，否则榜单更新后会被旧分覆盖。
-  var CACHE_KEY = 'ocg.models.cache.v2';
+  var CACHE_KEY = 'ocg.models.cache.v3';
   var CACHE_TTL = 24 * 60 * 60 * 1000;
 
   /* ---------- 工具 ---------- */
@@ -1598,8 +1598,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
     };
   }
 
-  // 只在批次号变化时才请求代理：先用有 CORS 的 latest.json 判断，避免每次打开都传 2MB。
-  function loadFiveAxisViaProxy(expectedBatch) {
+  // 只在手动点击刷新时调用；不做批次比对，直接取最新。
+  function loadFiveAxisViaProxy() {
     if (!FIVE_AXIS_PROXY) return Promise.resolve(false);
     var url = FIVE_AXIS_PROXY + (FIVE_AXIS_PROXY.indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now();
     return fetch(url, { headers: { accept: 'application/json' } })
@@ -1610,10 +1610,6 @@ function hydrateSnapshot(snapshot, apiPayload) {
       .then(function (p) {
         var five = fromProxyFormat(p);
         if (!five) return false;
-        // latest.json 已知批次时，只接受更新的批次，避免回退。
-        if (expectedBatch && five.batchId && five.batchId !== expectedBatch) {
-          if (EMBEDDED.fiveAxis && EMBEDDED.fiveAxis.batchId === expectedBatch) return false;
-        }
         EMBEDDED.fiveAxis = five;
         if (five.publishedAt) EMBEDDED.builtAt = five.publishedAt;
         return true;
@@ -1621,15 +1617,22 @@ function hydrateSnapshot(snapshot, apiPayload) {
       .catch(function () { return false; });
   }
 
-  // 缓存只保存渲染所需的最小集合：实时模型接口原始响应 + 同源五轴 + 用量常量。
+  // 页面快照的版本号：只在 HTML 重新部署时变化，用作缓存的失效标记。
+  // 不能用 EMBEDDED.builtAt —— 代理更新五轴时会改写它，导致缓存每次都失效。
+  var PAGE_VERSION = null;
+
+  // 缓存保存渲染所需的全部数据；页面快照更新后旧缓存立即作废。
   function readCache() {
     try {
       var raw = localStorage.getItem(CACHE_KEY);
       if (!raw) return null;
       var cache = JSON.parse(raw);
       if (!cache || !cache.api || !cache.savedAt) return null;
+      if (cache.version !== PAGE_VERSION) return null;
       var age = Date.now() - new Date(cache.savedAt).getTime();
       if (!isFinite(age) || age < 0) return null;
+      // 五轴缓存只在 24 小时内有效，过期后重新读同源快照。
+      if (!cache.fiveAxis) return null;
       cache.age = age;
       cache.fresh = age < CACHE_TTL;
       return cache;
@@ -1638,13 +1641,15 @@ function hydrateSnapshot(snapshot, apiPayload) {
     }
   }
 
-  function writeCache(apiPayload, batchId) {
+  function writeCache(apiPayload) {
+    if (!apiPayload) return;
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify({
         savedAt: new Date().toISOString(),
+        version: PAGE_VERSION,
         api: apiPayload,
-        builtAt: EMBEDDED.builtAt || null,
-        batchId: batchId || null
+        fiveAxis: EMBEDDED.fiveAxis || null,
+        usageModel: EMBEDDED.usageModel || null
       }));
     } catch (_) {
       // 存储满或被禁用时忽略，页面仍可正常使用实时数据。
@@ -1718,19 +1723,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
     var apiOk = false;
     var latestOk = false;
     var fiveOk = false;
-    var latestBatchId = null;
 
-    // 先拉 latest.json 拿权威批次号，再决定是否需要走代理补五轴。
-    var latestTask = grab(LIVE.latest).then(function (p) {
-      latestOk = true;
-      if (p && p.overallBatch) {
-        if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
-        EMBEDDED.threeAxis.batchId = p.overallBatch.id || EMBEDDED.threeAxis.batchId;
-        latestBatchId = p.overallBatch.id || null;
-      }
-      return true;
-    }).catch(function () { return null; });
-
+    // 并发取数据：额度接口、同源每日快照、三轴批次（仅用于展示批次号）。
     Promise.all([
       loadSameOrigin().then(function (ok) {
         fiveOk = ok;
@@ -1742,29 +1736,26 @@ function hydrateSnapshot(snapshot, apiPayload) {
         hydrateSnapshot(EMBEDDED, p);
         return true;
       }).catch(function () { return null; }),
-      latestTask
+      grab(LIVE.latest).then(function (p) {
+        latestOk = true;
+        if (p && p.overallBatch) {
+          if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
+          EMBEDDED.threeAxis.batchId = p.overallBatch.id || EMBEDDED.threeAxis.batchId;
+        }
+        return true;
+      }).catch(function () { return null; })
     ]).then(function () {
-      // 同源快照落后于 ModelDial 最新批次时，用 Worker 代理补一次（截断为几十 KB）。
-      var currentBatch = EMBEDDED.fiveAxis && EMBEDDED.fiveAxis.batchId;
-      if (FIVE_AXIS_PROXY && latestBatchId && currentBatch !== latestBatchId) {
-        return loadFiveAxisViaProxy(latestBatchId).then(function (ok) {
-          if (ok) {
-            fiveOk = true;
-            state.rows = buildRows(EMBEDDED);
-            setSync('评分已通过代理更新');
-          }
-        });
+      // 配置了代理时，手动刷新直接向代理要最新评分（不比对批次）。
+      if (force && FIVE_AXIS_PROXY) {
+        return loadFiveAxisViaProxy().then(function (ok) { fiveOk = ok || fiveOk; });
       }
       return null;
     }).then(function () {
       if (apiOk || latestOk || fiveOk) {
         state.rows = buildRows(EMBEDDED);
-        if (apiOk) writeCache(EMBEDDED.apiPayload, EMBEDDED.threeAxis && EMBEDDED.threeAxis.batchId);
+        writeCache(EMBEDDED.apiPayload);
         renderCacheNote(null);
         render();
-        // 五轴评分只能来自每日快照或代理；若仍落后于最新批次，明确提示。
-        var fiveBatch = EMBEDDED.fiveAxis && EMBEDDED.fiveAxis.batchId;
-        var scoreStale = !!(fiveBatch && latestBatchId && fiveBatch !== latestBatchId);
         var parts = [];
         if (fiveOk) parts.push('五轴评分已更新');
         if (apiOk) parts.push('额度与单价实时');
@@ -1773,12 +1764,7 @@ function hydrateSnapshot(snapshot, apiPayload) {
         var msg = okCount === 3 ? '实时数据已更新'
           : okCount === 2 ? parts.join('，') + '，其余用快照'
           : parts[0];
-        if (scoreStale) {
-          msg = '榜单已发新批次，五轴快照待每日刷新';
-          setStatus('partial', msg);
-        } else {
-          setStatus(okCount === 3 ? 'live' : 'partial', msg);
-        }
+        setStatus(okCount === 3 ? 'live' : 'partial', msg);
       } else {
         setStatus('offline', '离线快照');
       }
@@ -2010,6 +1996,7 @@ function hydrateSnapshot(snapshot, apiPayload) {
     var raw = node ? node.textContent.trim() : '';
     try {
       EMBEDDED = raw ? JSON.parse(raw) : { goModels: [], fiveAxis: { byModel: {} }, threeAxis: {}, sources: {} };
+      PAGE_VERSION = EMBEDDED.builtAt || null;
     } catch (err) {
       EMBEDDED = { goModels: [], fiveAxis: { byModel: {} }, threeAxis: {}, sources: {} };
       setStatus('offline', '内嵌数据损坏');
@@ -2020,11 +2007,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
     if (cache) {
       try {
         EMBEDDED.apiPayload = cache.api;
-        if (cache.builtAt) EMBEDDED.builtAt = cache.builtAt;
-        if (cache.batchId) {
-          if (!EMBEDDED.threeAxis) EMBEDDED.threeAxis = {};
-          EMBEDDED.threeAxis.batchId = cache.batchId;
-        }
+        if (cache.fiveAxis) EMBEDDED.fiveAxis = cache.fiveAxis;
+        if (cache.usageModel) EMBEDDED.usageModel = cache.usageModel;
         hydrateSnapshot(EMBEDDED, cache.api);
         state.rows = buildRows(EMBEDDED);
         setBuilt(EMBEDDED);

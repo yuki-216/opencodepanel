@@ -1075,20 +1075,21 @@
         return out;
       }
 
-      function fmtPct1(value) {
+      function fmtPercent2(value) {
         if (!Number.isFinite(value)) return '—';
-        if (value > 0 && value < 0.1) return '<0.1%';
-        return `${value.toFixed(1)}%`;
+        if (value > 0 && value < 0.01) return '<0.01';
+        return value.toFixed(2);
+      }
+
+      function fmtPct2(value) {
+        const text = fmtPercent2(value);
+        return text === '—' ? text : `${text}%`;
       }
 
       function fmtProjected(value) {
         if (value == null || !Number.isFinite(value)) return '—';
         if (value >= 100) return '打满';
-        return `${Math.min(99, Math.round(value))}%`;
-      }
-
-      function fmtNum(value) {
-        return Number.isFinite(value) ? String(Math.round(value)) : '—';
+        return `${Math.min(99.99, value).toFixed(2)}%`;
       }
 
       function escapeHtml(value) {
@@ -1375,7 +1376,7 @@
           </g>`;
         };
         for (const point of history) {
-          out += pointGroup(point.t, point.p, `${fmtPointTime(point.t, a.w.id)} · ${fmtPct1(point.p)}`);
+          out += pointGroup(point.t, point.p, `${fmtPointTime(point.t, a.w.id)} · ${fmtPct2(point.p)}`);
         }
 
         out += `<line class="c-now" x1="${nowX}" y1="${y0}" x2="${nowX}" y2="${y100}"/>`;
@@ -1397,7 +1398,7 @@
           }
         }
 
-        out += `<g class="c-point-group" data-tip="${escapeHtml(`现在 · ${fmtPct1(a.percent)}`)}">
+        out += `<g class="c-point-group" data-tip="${escapeHtml(`现在 · ${fmtPct2(a.percent)}`)}">
           <circle class="c-point-hit" cx="${nowX}" cy="${currentY}" r="7"/>
           <circle class="c-point-ring" cx="${nowX}" cy="${currentY}" r="5"/>
           <circle class="c-now-dot" cx="${nowX}" cy="${currentY}" r="3"/>
@@ -1412,7 +1413,7 @@
       function cardHtml(a) {
         const status = STATUS[a.status] || STATUS.unavailable;
         const hasPercent = a.available;
-        const percentText = hasPercent ? fmtNum(a.percent) : '—';
+        const percentText = hasPercent ? fmtPercent2(a.percent) : '—';
 
         let leftKey, leftValue, leftCountdown = null, leftAbsolute = '';
         let resetValue = '—', resetClass = 'v--muted';
@@ -1431,7 +1432,7 @@
           leftValue = fmtDur(a.remaining);
           leftCountdown = a.resetMs;
           leftAbsolute = fmtAbs.format(new Date(a.resetMs));
-          resetValue = `${Math.round(a.projected)}%`;
+          resetValue = fmtProjected(a.projected);
           resetClass = 'v--danger';
         } else {
           leftKey = '重置';
@@ -1440,7 +1441,7 @@
           leftAbsolute = fmtAbs.format(new Date(a.resetMs));
 
           if (a.status === 'danger') {
-            resetValue = `${Math.round(a.projected)}%`;
+            resetValue = fmtProjected(a.projected);
             resetClass = 'v--danger';
           } else if (a.status === 'insufficient') {
             resetValue = '—';
@@ -1607,16 +1608,16 @@
         if (!c.available) return '';
         const sourceCode = c.source ? c.source.w.code : '短窗口';
         const segs = [];
-        if (c.used > 0.05) segs.push({ cls: 'used', start: 0, end: c.used, tip: `已用 ${fmtPct1(c.used)}` });
+        if (c.used > 0.05) segs.push({ cls: 'used', start: 0, end: c.used, tip: `已用 ${fmtPct2(c.used)}` });
 
         const estEnd = c.used + (c.known ? c.added : 0);
         if (c.known && c.added > 0.05) {
-          segs.push({ cls: 'proj', start: c.used, end: estEnd, tip: `${sourceCode} 折算 +${fmtPct1(c.added)}` });
+          segs.push({ cls: 'proj', start: c.used, end: estEnd, tip: `${sourceCode} 折算 +${fmtPct2(c.added)}` });
         }
 
         const capEnd = c.used + (c.capKnown ? c.upperDrawn : (c.known ? c.added : 0));
         if (c.capKnown && capEnd - estEnd > 0.05) {
-          segs.push({ cls: 'cap', start: estEnd, end: capEnd, tip: `${sourceCode} 折算上限 +${fmtPct1(capEnd - estEnd)}` });
+          segs.push({ cls: 'cap', start: estEnd, end: capEnd, tip: `${sourceCode} 折算上限 +${fmtPct2(capEnd - estEnd)}` });
         }
 
         return segs.map((seg) => {
@@ -1641,7 +1642,7 @@
         }
         unique.sort((a, b) => a - b);
         return unique.map((value) => {
-          const label = value <= 0.05 ? '0%' : value >= 99.95 ? '100%' : fmtPct1(value);
+          const label = value <= 0.05 ? '0%' : value >= 99.95 ? '100%' : fmtPct2(value);
           return `<span class="conv-tick" style="left:${value.toFixed(3)}%" aria-hidden="true"></span>
             <span class="conv-coord-label" data-x="${value.toFixed(3)}">${escapeHtml(label)}</span>`;
         }).join('');
@@ -1688,10 +1689,10 @@
 
           const ariaParts = [];
           if (available) {
-            ariaParts.push(`${t.w.name}已用 ${fmtPct1(c.used)}`);
-            if (c.known) ariaParts.push(`${sourceCode} 折算新增 ${fmtPct1(c.added)}${c.estCapped ? '，已达短窗口剩余上限' : ''}`);
+            ariaParts.push(`${t.w.name}已用 ${fmtPct2(c.used)}`);
+            if (c.known) ariaParts.push(`${sourceCode} 折算新增 ${fmtPct2(c.added)}${c.estCapped ? '，已达短窗口剩余上限' : ''}`);
             else ariaParts.push(`${sourceCode} 速度未知，未计预估`);
-            if (c.capKnown) ariaParts.push(`${sourceCode} 剩余上限折算位置 ${fmtPct1(c.upperLimit)}${c.capped ? '，超出本窗口上限' : ''}`);
+            if (c.capKnown) ariaParts.push(`${sourceCode} 剩余上限折算位置 ${fmtPct2(c.upperLimit)}${c.capped ? '，超出本窗口上限' : ''}`);
             else ariaParts.push(`${sourceCode} 剩余上限不可用`);
           } else {
             ariaParts.push(`${t.w.name}数据不可用`);

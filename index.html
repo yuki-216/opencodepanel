@@ -1078,7 +1078,8 @@
       function fmtPercent2(value) {
         if (!Number.isFinite(value)) return '—';
         if (value > 0 && value < 0.01) return '<0.01';
-        return value.toFixed(2);
+        const rounded = Math.round(value * 100) / 100;
+        return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
       }
 
       function fmtPct2(value) {
@@ -1089,7 +1090,7 @@
       function fmtProjected(value) {
         if (value == null || !Number.isFinite(value)) return '—';
         if (value >= 100) return '打满';
-        return `${Math.min(99.99, value).toFixed(2)}%`;
+        return `${fmtPercent2(Math.min(99.99, value))}%`;
       }
 
       function escapeHtml(value) {

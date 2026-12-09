@@ -591,6 +591,13 @@
           <button type="button" data-family="all" aria-pressed="false">全部显示</button>
         </div>
       </div>
+      <div class="tool-field">
+        <span class="tool-label" id="dom-label">落败口径</span>
+        <div class="seg" role="group" aria-labelledby="dom-label">
+          <button type="button" data-dom="full" aria-pressed="true">全面落败</button>
+          <button type="button" data-dom="overall" aria-pressed="false">综合落败</button>
+        </div>
+      </div>
       <div class="spacer"></div>
       <span class="cache-note" id="cacheNote" hidden></span>
       <button type="button" class="btn btn-ghost" id="refresh">
@@ -638,7 +645,7 @@
               <th scope="col" class="sortable" data-key="overall" aria-sort="none">综合</th>
               <th scope="col" class="sortable" data-key="backend" aria-sort="none">后端</th>
               <th scope="col" class="sortable" data-key="frontend" aria-sort="none">前端</th>
-              <th scope="col" class="sortable" data-key="knowledge" aria-sort="none">知识</th>
+              <th scope="col" class="sortable" data-key="mainline" aria-sort="none">自主交付</th>
               <th scope="col" class="sortable" data-key="aesthetic" aria-sort="none">审美</th>
               <th scope="col" class="sortable" data-key="maintain" aria-sort="none">可维护</th>
               <th scope="col" class="sortable" data-key="value" aria-sort="descending">性价比</th>
@@ -748,6 +755,7 @@
     rows: [],
     filter: 'all',
     hideDominated: true,
+    dominance: 'full',
     baseline: null,
     selected: {},
     query: '',
@@ -761,15 +769,15 @@
 
   // 五轴权重（来自 ModelDial 快照；权重缺失时用官方口径）
   var FIVE_WEIGHTS = [
-    ['backend', '后端', 0.30],
-    ['frontend', '前端', 0.15],
-    ['knowledge', '知识', 0.25],
+    ['backend', '后端', 0.25],
+    ['frontend', '前端', 0.20],
+    ['mainline', '自主交付', 0.25],
     ['aesthetic', '审美', 0.15],
     ['maintain', '可维护', 0.15]
   ];
 
   var WIN_DIM_LABELS = [
-    ['backend', '后端'], ['frontend', '前端'], ['knowledge', '知识'],
+    ['backend', '后端'], ['frontend', '前端'], ['mainline', '自主交付'],
     ['aesthetic', '审美'], ['maintain', '可维护'], ['est5h', '5小时调用']
   ];
 
@@ -807,6 +815,15 @@
         if (est5h != null) monthlyRequests = est5h * 5;
       }
       var perDollar = monthlyRequests != null ? monthlyRequests / PLAN_PRICE : null;
+      // 自主交付（ModelDial 现行五轴之一，取代旧「知识」轴）。
+      // 代理尚未返回该字段时，用综合分与另外四轴反推（权重 25/20/25/15/15）。
+      var mainline = five ? five.mainline : null;
+      if (mainline == null && five && overall != null &&
+          five.backend != null && five.frontend != null &&
+          five.aesthetic != null && five.maintain != null) {
+        mainline = (overall - 0.25 * five.backend - 0.20 * five.frontend -
+          0.15 * five.aesthetic - 0.15 * five.maintain) / 0.25;
+      }
       // 先记录质量分与调用量，全表 min/max 求出后再计算归一化性价比。
       var value = overall;
 
@@ -821,7 +838,7 @@
         overall: overall,
         backend: five ? five.backend : null,
         frontend: five ? five.frontend : null,
-        knowledge: five ? five.knowledge : null,
+        mainline: mainline,
         aesthetic: five ? five.aesthetic : null,
         maintain: five ? five.maintain : null,
         value: value,
@@ -867,6 +884,30 @@
     });
     out.forEach(function (r) { r.valuePct = valueMax > 0 && r.value != null ? (r.value / valueMax) * 100 : null; });
 
+    // 五轴单项冠军：并列最高者都算冠军；基准模式下这些模型豁免。
+    // 仍按全表（含被筛掉的模型）取最高分，保持「全表最高」的原口径。
+    // 在压制判定之前计算，供「综合落败」保留单项冠军。
+    var axisKeys = ['backend', 'frontend', 'mainline', 'aesthetic', 'maintain'];
+    out.forEach(function (r) {
+      r.championAxes = {};
+      r.axisChampion = false;
+    });
+    axisKeys.forEach(function (key) {
+      var max = null;
+      out.forEach(function (r) {
+        var value = r[key];
+        if (value == null || !isFinite(value)) return;
+        if (max == null || value > max) max = value;
+      });
+      if (max == null) return;
+      out.forEach(function (r) {
+        if (r[key] != null && r[key] === max) {
+          r.championAxes[key] = true;
+          r.axisChampion = true;
+        }
+      });
+    });
+
     // 同系列初筛：综合分与 5 小时调用量均不低且至少一项更优时，标记被压制者。
     // 系列划分 = 去掉版本号与档位后缀（flash/pro/max/plus/preview/code/contributor/free）
     // 后的前缀相同，如 kimi-k3 与 kimi-k3.1-pro 同属 kimi 系列。
@@ -892,6 +933,8 @@
         if (a.overall == null || aReq == null) return;
         g.forEach(function (b) {
           if (a === b || b.dominated) return;
+          // 综合落败模式下保留单项冠军，不让同系列初筛把它们压掉。
+          if (state.dominance === 'overall' && b.axisChampion) return;
           var bReq = b.free ? Infinity : b.monthlyRequests;
           if (bReq == null) return;
           // 初筛：综合分与 5 小时调用量都不低于对方，且至少一项严格更优；
@@ -914,7 +957,7 @@
       var aReq = requestCount(a), bReq = requestCount(b);
       if (aReq == null) return false;
       var strict = false;
-      var axes = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'];
+      var axes = ['backend', 'frontend', 'mainline', 'aesthetic', 'maintain'];
       for (var i = 0; i < axes.length; i++) {
         var av = a[axes[i]], bv = b[axes[i]];
         if (av == null) return false;
@@ -928,11 +971,23 @@
       return strict;
     }
     var survivors = out.filter(function (r) { return !r.dominated; });
+    // 综合落败：只比较综合分与 5 小时调用量，不再看五轴细则。
+    function overallDominates(a, b) {
+      var aReq = requestCount(a), bReq = requestCount(b);
+      if (a.overall == null || aReq == null || bReq == null) return false;
+      if (b.overall == null) return aReq >= bReq;
+      if (a.overall < b.overall) return false;
+      if (aReq < bReq) return false;
+      return a.overall > b.overall || aReq > bReq;
+    }
     survivors.forEach(function (a) {
       if (a.dominated) return;
       survivors.forEach(function (b) {
         if (a === b || b.dominated) return;
-        if (sixDimDominates(a, b)) {
+        var beaten = state.dominance === 'overall'
+          ? (!b.axisChampion && overallDominates(a, b))
+          : sixDimDominates(a, b);
+        if (beaten) {
           b.dominated = true;
           b.dominatedBy = a.name;
         }
@@ -941,7 +996,7 @@
 
     // 幸存维度：对幸存集合中至少一个模型严格占优的维度——这就是它没被复筛压掉的原因
     var WIN_DIMS = [
-      ['backend', '后端'], ['frontend', '前端'], ['knowledge', '知识'],
+      ['backend', '后端'], ['frontend', '前端'], ['mainline', '自主交付'],
       ['aesthetic', '审美'], ['maintain', '可维护'], ['est5h', '5小时调用']
     ];
     var requestMax = 0;
@@ -967,29 +1022,6 @@
       r.requestMax = requestMax;
     });
 
-    // 五轴单项冠军：并列最高者都算冠军；基准模式下这些模型豁免。
-    // 仍按全表（含被筛掉的模型）取最高分，保持「全表最高」的原口径。
-    var axisKeys = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'];
-    out.forEach(function (r) {
-      r.championAxes = {};
-      r.axisChampion = false;
-    });
-    axisKeys.forEach(function (key) {
-      var max = null;
-      out.forEach(function (r) {
-        var value = r[key];
-        if (value == null || !isFinite(value)) return;
-        if (max == null || value > max) max = value;
-      });
-      if (max == null) return;
-      out.forEach(function (r) {
-        if (r[key] != null && r[key] === max) {
-          r.championAxes[key] = true;
-          r.axisChampion = true;
-        }
-      });
-    });
-
     return out;
   }
 
@@ -997,12 +1029,14 @@
 
   function visibleRows() {
     var q = state.query.trim().toLowerCase();
-    var baseline = state.baseline ? state.rows.find(function (r) { return r.slug === state.baseline; }) : null;
+    var baseline = state.baseline && state.dominance !== 'overall'
+      ? state.rows.find(function (r) { return r.slug === state.baseline; })
+      : null;
     var rows = state.rows.filter(function (r) {
       r.baselineDominated = false;
       if (baseline && r.overall == null) return false;
-      // 基准只在通过同系列初筛与六维复筛的幸存者里比较；
-      // 已被全面压制的模型不参与基准判定。
+      // 基准只在通过同系列初筛与落败口径筛选的幸存者里比较；
+      // 已被压制的模型不参与基准判定。
       if (baseline && r !== baseline && !r.dominated && !r.axisChampion) {
         var baseReq = baseline.free ? Infinity : baseline.est5h;
         var req = r.free ? Infinity : r.est5h;
@@ -1150,6 +1184,7 @@
         kv('思考档位', esc(d.effort || '—')) +
         kv('后端', dash(d.backend == null ? null : d.backend.toFixed(1))) +
         kv('前端', dash(d.frontend == null ? null : d.frontend.toFixed(1))) +
+        kv('自主交付', dash(r.mainline == null ? null : r.mainline.toFixed(1))) +
         '</div>');
     }
 
@@ -1184,9 +1219,9 @@
       flags.push('相对基准 ' + (base ? base.name : '') + '，综合分与调用量均不占优，默认隐藏');
     }
     if (r.dominated) {
-      flags.push('被 ' + r.dominatedBy + ' 全面压制，默认隐藏');
+      flags.push('被 ' + r.dominatedBy + (state.dominance === 'overall' ? ' 综合压制' : ' 全面压制') + '，默认隐藏');
     }
-    if (state.baseline && r.axisChampion) flags.push('五轴单项并列最高，豁免基准筛选');
+    if (state.baseline && state.dominance !== 'overall' && r.axisChampion) flags.push('五轴单项并列最高，豁免基准筛选');
     if (r.conflict) {
       flags.push('Console 页面仍显示 ' + fmtUsd(r.monthlyUsdHtml) + '，实时 API 为 ' + fmtUsd(r.monthlyUsdApi) + '，此处采用实时 API 值');
     }
@@ -1212,7 +1247,7 @@
     if (r.confidence === 'none') tags.push('<span class="tag tag--none">无评分</span>');
     if (r.unpublished) tags.push('<span class="tag tag--unpub">未发布</span>');
     if (state.baseline && r.baselineDominated) tags.push('<span class="tag tag--dom">低于基准</span>');
-    if (r.dominated) tags.push('<span class="tag tag--dom">全面落败</span>');
+    if (r.dominated) tags.push('<span class="tag tag--dom">' + (state.dominance === 'overall' ? '综合落败' : '全面落败') + '</span>');
     if (r.axisChampion && r.overall != null) tags.push('<span class="tag tag--champ">单项冠军</span>');
     if (r.free) tags.push('<span class="tag tag--free">免费</span>');
     if (r.conflict) tags.push('<span class="tag tag--conflict">额度冲突</span>');
@@ -1227,7 +1262,7 @@
     function cell(key, text, strong) {
       var v = key === 'est5h' && r.free ? Infinity : r[key];
       var cls = '';
-      var axisKey = ['backend', 'frontend', 'knowledge', 'aesthetic', 'maintain'].indexOf(key) >= 0;
+      var axisKey = ['backend', 'frontend', 'mainline', 'aesthetic', 'maintain'].indexOf(key) >= 0;
       if (axisKey && r.championAxes && r.championAxes[key]) cls = ' cell-best';
       else if (v != null && extrema[key]) {
         if (v === extrema[key].max) cls = ' cell-best';
@@ -1243,10 +1278,11 @@
           (state.selected[r.slug] ? ' checked' : '') + '></label></td>' +
       '<td class="model-td">' +
         '<div class="model-title"><span class="model-name">' + esc(r.name) + '</span>' +
-          '<button type="button" class="baseline-btn" data-baseline="' + esc(r.slug) + '" ' +
-            'aria-pressed="' + (state.baseline === r.slug ? 'true' : 'false') + '" ' +
-            (r.overall == null ? 'disabled title="无评分，不能设为基准"' : '') + '>' +
-            (state.baseline === r.slug ? '取消' : '设基准') + '</button></div>' +
+          (state.dominance === 'overall' ? '' :
+            '<button type="button" class="baseline-btn" data-baseline="' + esc(r.slug) + '" ' +
+              'aria-pressed="' + (state.baseline === r.slug ? 'true' : 'false') + '" ' +
+              (r.overall == null ? 'disabled title="无评分，不能设为基准"' : '') + '>' +
+              (state.baseline === r.slug ? '取消' : '设基准') + '</button>') + '</div>' +
         meta +
       '</td>' +
       '<td class="hide-sm">' + (r.monthlyUsd == null ? dash(null) : fmtUsd(r.monthlyUsd)) + '</td>' +
@@ -1254,7 +1290,7 @@
       cell('overall', r.overall == null ? dash(null) : r.overall.toFixed(1), true) +
       cell('backend', r.backend == null ? dash(null) : r.backend.toFixed(0)) +
       cell('frontend', r.frontend == null ? dash(null) : r.frontend.toFixed(0)) +
-      cell('knowledge', r.knowledge == null ? dash(null) : r.knowledge.toFixed(0)) +
+      cell('mainline', r.mainline == null ? dash(null) : r.mainline.toFixed(0)) +
       cell('aesthetic', r.aesthetic == null ? dash(null) : r.aesthetic.toFixed(0)) +
       cell('maintain', r.maintain == null ? dash(null) : r.maintain.toFixed(0)) +
       cell('value', (r.value == null ? dash(null) : r.value.toFixed(2)) + bar, true) +
@@ -1284,7 +1320,7 @@
     } else {
       empty.hidden = true;
       var html = '';
-      var keys = ['est5h', 'overall', 'backend', 'frontend', 'knowledge', 'aesthetic', 'maintain', 'value'];
+      var keys = ['est5h', 'overall', 'backend', 'frontend', 'mainline', 'aesthetic', 'maintain', 'value'];
       var extrema = {};
       keys.forEach(function (key) {
         var vals = rows.map(function (r) { return key === 'est5h' && r.free ? Infinity : r[key]; })
@@ -1395,7 +1431,9 @@
   function renderDomNote() {
     var note = document.getElementById('domNote');
     if (!note) return;
-    var base = state.baseline ? state.rows.find(function (r) { return r.slug === state.baseline; }) : null;
+    var base = state.baseline && state.dominance !== 'overall'
+      ? state.rows.find(function (r) { return r.slug === state.baseline; })
+      : null;
     if (!state.hideDominated) { note.hidden = true; return; }
 
     // 两轮筛选压掉的模型 + 基准模式下相对基准落败的幸存者，分别计数。
@@ -1411,19 +1449,21 @@
       return r !== base && r.overall != null && !r.dominated && r.baselineDominated;
     }) : [];
     var hiddenCount = dominated.length + baselineLost.length;
+    var mode = state.dominance === 'overall' ? '综合' : '六维';
+    var domName = state.dominance === 'overall' ? '综合落败' : '全面落败';
 
     if (hiddenCount) {
       note.hidden = false;
       note.innerHTML = base
-        ? '基准 ' + esc(base.name) + '：在同系列与六维筛选后的 ' + survivorCount +
+        ? '基准 ' + esc(base.name) + '：在同系列与' + mode + '筛选后的 ' + survivorCount +
           ' 个幸存模型中隐藏了 ' + baselineLost.length + ' 个综合分与调用量均不占优的模型（另有 ' + dominated.length +
-          ' 个全面落败）；五轴单项冠军豁免'
-        : '已隐藏 ' + dominated.length + ' 个全面落败模型（切换「全部显示」可查看）';
+          ' 个' + domName + '）；五轴单项冠军豁免'
+        : '已隐藏 ' + dominated.length + ' 个' + domName + '模型（切换「全部显示」可查看）';
     } else {
       note.hidden = false;
       note.innerHTML = base
         ? '基准 ' + esc(base.name) + '：幸存模型中没有需要隐藏的模型'
-        : '没有需要隐藏的全面落败模型';
+        : '没有需要隐藏的' + domName + '模型';
     }
   }
 
@@ -1576,7 +1616,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
         effort: e.r,
         backend: e.b,
         frontend: e.f,
-        knowledge: e.k,
+        // 自主交付分：新代理字段为 mc；旧代理没有该字段时由综合分反推。
+        mainline: e.mc != null ? e.mc : null,
         aesthetic: e.a,
         maintain: e.t,
         overall: e.o
@@ -1796,7 +1837,8 @@ function hydrateSnapshot(snapshot, apiPayload) {
       seg.addEventListener('click', function (e) {
         var filterBtn = e.target.closest('button[data-filter]');
         var famBtn = e.target.closest('button[data-family]');
-        var btn = filterBtn || famBtn;
+        var domBtn = e.target.closest('button[data-dom]');
+        var btn = filterBtn || famBtn || domBtn;
         if (!btn) return;
         if (btn.getAttribute('aria-pressed') === 'true') return;
         var all = seg.querySelectorAll('button');
@@ -1805,6 +1847,9 @@ function hydrateSnapshot(snapshot, apiPayload) {
         }
         if (filterBtn) {
           state.filter = filterBtn.getAttribute('data-filter');
+        } else if (domBtn) {
+          state.dominance = domBtn.getAttribute('data-dom');
+          state.rows = buildRows(EMBEDDED);
         } else {
           state.hideDominated = famBtn.getAttribute('data-family') === 'hide';
         }

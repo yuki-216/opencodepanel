@@ -6,7 +6,7 @@
  * Cloudflare 边缘替浏览器抓取，裁剪后加 CORS 头返回。
  *
  * 为什么裁剪：完整文件约 1.9 MB，其中 evidence / subaxes / metrics 占绝大部分，
- * 页面只需要 snapshot.entries 的 9 个字段。只解析 snapshot 子块（约 80 KB）可以把
+ * 页面只需要 snapshot.entries 的 11 个字段。只解析 snapshot 子块（约 80 KB）可以把
  * CPU 压到免费版 10 ms 额度以内，完整 JSON.parse 会超（实测 17 ms）。
  *
  * 部署：Workers & Pages → Create → Start with Hello World! → 粘贴本文件 → Deploy。
@@ -152,6 +152,7 @@ export default {
           b: e.backend_score,
           f: e.frontend_score,
           k: e.knowledge_score,
+          mc: e.mainline_closure_score,
           a: e.aesthetic_score,
           t: e.maintainability_score,
           o: e.overall_score

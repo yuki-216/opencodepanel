@@ -54,6 +54,10 @@ const MATCH = {
   'longcat-2.5': ['LongCat-2.5', 'exact'],
   'mimo-v2.6-flash': ['mimo-v2.6-flash', 'exact'],
   'deepseek-v4.1-flash': ['deepseek-flash', 'exact'],
+  // 高速版与标准版是同一个模型（canonical 均为 deepseek/deepseek-v4.1-flash-1017），
+  // 只是 OpenCode 提供了更快的服务档位，评分直接复用。
+  'deepseek-v4.1-flash-fast': ['deepseek-flash', 'exact'],
+  'deepseek-v4.1-flash-ultra-fast': ['deepseek-flash', 'exact'],
   'muse-spark-1.2-contributor': [null, 'none'],
   'muse-spark-1.3-contributor': ['muse-spark-1.3-contributor', 'exact'],
   'beam-free': [null, 'none'],
@@ -72,6 +76,8 @@ const NOTE = {
   'hy4-flash-free': '同一 HY4-flash 模型；Free 是 OpenCode 活动标识',
   'beam-free': '限时免费模型，榜单未收录',
   'iceman-contributor-free': '限时免费模型，榜单未收录',
+  'deepseek-v4.1-flash-fast': '与 DeepSeek V4.1 Flash 同一模型，只是 OpenCode 的高速档位，复用其评分',
+  'deepseek-v4.1-flash-ultra-fast': '与 DeepSeek V4.1 Flash 同一模型，只是 OpenCode 的高速档位，复用其评分',
 };
 
 /** 正式模型存在时丢弃旧预览入口，避免重复行与未发布分数混入。 */

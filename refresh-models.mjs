@@ -61,7 +61,7 @@ const MATCH = {
   'muse-spark-1.2-contributor': [null, 'none'],
   'muse-spark-1.3-contributor': ['muse-spark-1.3-contributor', 'exact'],
   'beam-free': [null, 'none'],
-  'hungerg-free': ['qoder/hmodel', 'exact'],
+  'hungerg-free': ['hungerg', 'exact'],
   'hy4-flash-free': ['hy4-flash-dev', 'exact'],
   'iceman-contributor-free': [null, 'none'],
 };
